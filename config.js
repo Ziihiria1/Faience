@@ -12,4 +12,3 @@ window.FAIENCE_CONFIG = {
     appId: "1:540546207305:web:f45ec9027abf8d2d6ff998"
   }
 };
- 

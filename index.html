@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Faïence à deux</title>
-<meta name="description" content="Jeu de tuiles de faïence à deux, chacun sur son téléphone.">
+<title>Jeux à deux</title>
+<meta name="description" content="Faïence et Chakras à deux joueurs, chacun sur son téléphone.">
 <meta name="theme-color" content="#22487A">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Faïence">
+<meta name="apple-mobile-web-app-title" content="Jeux à deux">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -22,11 +22,14 @@
 <div id="page"><main class="wrap"><p class="muted pad">Chargement…</p></main></div>
 <div id="stage" class="stage" hidden><div id="stage-in" class="stage-in"></div></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script>window.__cfgErr = null; window.addEventListener('error', function (e) { if (e && e.filename && /config\.js/.test(e.filename)) window.__cfgErr = String(e.message || 'erreur'); });</script>
 <script src="config.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script src="engine.js"></script>
 <script src="backend.js"></script>
+<script src="chakra-engine.js"></script>
+<script src="chakra-ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

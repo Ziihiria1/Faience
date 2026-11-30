@@ -1,7 +1,10 @@
-/* Faïence à deux — app shell. Depends on engine.js (Engine) and backend.js (Backends). */
+/* Jeux à deux — app shell. Depends on engine.js (Engine), chakra-engine.js + chakra-ui.js (ChakraUI) and backend.js (Backends). */
 const $ = (id) => document.getElementById(id);
 const CFG = window.FAIENCE_CONFIG || {};
-const BASE_TITLE = 'Faïence à deux';
+const BASE_TITLE = 'Jeux à deux';
+const GAMES = { azul: { name: 'Faïence', from: 'Azul' }, chakra: { name: 'Chakras', from: 'Chakra' } };
+const roomType = (r, g) => ((r && r.type) || (g && g.game) || 'azul');
+const isCk = () => roomType(room, game) === 'chakra';
 const ADJ = [['bleue', 'bleues'], ['orange', 'orange'], ['rouge', 'rouges'], ['noire', 'noires'], ['cyan', 'cyan']];
 const R5 = [0, 1, 2, 3, 4];
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -32,14 +35,25 @@ const cfgOK = (() => {
   return !!(f && /^https:\/\//.test(f.databaseURL || '') && f.apiKey && !/COLLE-ICI/.test(JSON.stringify(f)));
 })();
 function pickBackend() {
-  if (/[?&]local\b/.test(location.search) || SS.get('faience:local', false)) return Backends.local();
+  if (/[?&]local\b/.test(location.search)) return Backends.local();
   if (cfgOK && window.firebase) {
-    try { return Backends.firebase(CFG.firebase); } catch (e) { console.error(e); }
+    try { SS.del('faience:local'); return Backends.firebase(CFG.firebase); } catch (e) { console.error(e); window.__fbInitErr = String(e.message || e); }
   }
+  if (SS.get('faience:local', false)) return Backends.local();
   return null;
 }
+// Every network write goes through here: a 12 s limit, and errors turned into something the player can act on.
+function txT(code, fn) {
+  return Promise.race([backend.tx(code, fn), new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), 12000))]);
+}
+function netErr(e) {
+  const m = String((e && (e.code || e.message)) || e || '');
+  if (/timeout/i.test(m)) return 'Firebase ne répond pas. Vérifie ta connexion, et l’adresse databaseURL dans config.js.';
+  if (/permission/i.test(m)) return 'Firebase refuse l’accès : colle les règles de database.rules.json dans l’onglet Règles de la Realtime Database, puis Publier.';
+  return 'Connexion impossible. Vérifie le réseau et réessaie.';
+}
 let backend = pickBackend();
-let conn = true;
+let conn = !backend || backend.kind === 'local';
 
 /* ---------- Profiles (stored on this phone) ---------- */
 let profiles = LS.get('faience:profiles', []);
@@ -63,7 +77,7 @@ let unwatch = null;
 const ui = {
   sel: null, staged: null, plan: null, planKey: null, pending: false, zoom: null, ov: null, confirmAbandon: false,
   newMode: 'color', newStart: 'rand', rematchMode: null, joinCode: '', pname: '', pk: null,
-  profileScreen: false, confirmDel: null, roomInfo: {}, seqKey: null, myTurnPrev: false,
+  profileScreen: false, confirmDel: null, roomInfo: {}, seqKey: null, myTurnPrev: false, gameSel: null,
 };
 
 const players = () => {
@@ -170,13 +184,16 @@ function howHTML() {
 
 /* ---------- Portrait screens ---------- */
 function setupHTML() {
-  const sdkMissing = cfgOK && !window.firebase;
-  return `<div class="hero"><span class="eyebrow">Faïence à deux</span><h1>Configuration requise</h1></div>
-  <section class="card"><p>${sdkMissing
-    ? 'La configuration Firebase est renseignée, mais la bibliothèque Firebase ne s’est pas chargée. Vérifie ta connexion puis recharge la page.'
-    : 'Pour relier vos deux téléphones, ce site a besoin d’une base Firebase gratuite. Renseigne le fichier <b>config.js</b> en suivant le README du dépôt.'}</p>
+  let why;
+  if (window.__cfgErr) why = `Le fichier <b>config.js</b> contient une erreur et n’a pas été lu (${esc(window.__cfgErr)}). Il ne doit contenir que le bloc <code>window.FAIENCE_CONFIG = { firebase: { … } }</code>, sans lignes <code>import</code> ni <code>initializeApp</code>.`;
+  else if (window.__fbInitErr) why = `Firebase refuse la configuration : ${esc(window.__fbInitErr)}. Vérifie les valeurs de <b>config.js</b>.`;
+  else if (cfgOK && !window.firebase) why = 'La configuration Firebase est renseignée, mais la bibliothèque Firebase ne s’est pas chargée. Vérifie ta connexion puis recharge la page.';
+  else if (CFG.firebase && !cfgOK) why = 'Le fichier <b>config.js</b> est lu mais incomplet : il manque des valeurs (apiKey, databaseURL…) ou il reste des COLLE-ICI.';
+  else why = 'Pour relier vos deux téléphones, ce site a besoin d’une base Firebase gratuite. Renseigne le fichier <b>config.js</b> en suivant le README du dépôt.';
+  return `<div class="hero"><span class="eyebrow">Jeux à deux</span><h1>Configuration requise</h1></div>
+  <section class="card"><p>${why}</p>
   <button class="btn" data-act="useLocal">Tester sur cet appareil (deux onglets)</button>
-  <p class="small muted">Le mode test garde les parties dans ce navigateur : ouvre deux onglets, un profil par onglet.</p></section>`;
+  <p class="small muted">Le mode test garde les parties dans ce navigateur : il ne relie pas deux téléphones.</p></section>`;
 }
 
 function profileHTML() {
@@ -191,7 +208,7 @@ function profileHTML() {
     return `<div class="prow"><button class="pbtn" data-act="useProfile" data-v="${p.id}" aria-pressed="${cur}">${tile(p.k)}<span class="pn">${esc(p.name)}</span>${cur ? '<span class="chip">Actif</span>' : ''}</button><button class="pdel" data-act="delAsk" data-v="${p.id}" aria-label="Supprimer ${esc(p.name)}">✕</button></div>`;
   }).join('');
   const emb = [0, 1, 2, 3, 4].map((k) => `<button data-act="setPk" data-v="${k}" aria-pressed="${ui.pk === k}" aria-label="Emblème ${ADJ[k][0]}">${tile(k)}</button>`).join('');
-  return `<div class="hero"><span class="eyebrow">Faïence à deux</span><h1>${list.length ? 'Qui joue sur ce téléphone ?' : 'Crée ton profil'}</h1></div>
+  return `<div class="hero"><span class="eyebrow">Jeux à deux</span><h1>${list.length ? 'Qui joue sur ce téléphone ?' : 'Crée ton profil'}</h1></div>
   ${list.length ? `<section class="card"><div class="card-h"><h2>Profils</h2>${me() ? '<button class="btn" data-act="profileClose">Retour</button>' : ''}</div><div class="plist">${rows}</div></section>` : ''}
   <section class="card"><h2>${list.length ? 'Nouveau profil' : 'Ton nom et ton emblème'}</h2>
     <div class="field"><label class="eyebrow" for="pname">Nom</label><input class="input" id="pname" maxlength="18" autocomplete="off" placeholder="Ex. Benjamin" value="${esc(ui.pname)}"></div>
@@ -201,18 +218,19 @@ function profileHTML() {
   </section>`;
 }
 
-function roomsListHTML() {
+function roomsListHTML(only) {
   const list = myRooms();
   if (!list.length) return '';
   const rows = list.map(({ code }) => {
     const info = ui.roomInfo[code];
     if (!info) { fetchRoomInfo(code); return `<div class="it"><span><b class="mono">${code}</b> · chargement…</span></div>`; }
-    if (info.gone) return '';
+    if (info.gone || (only && info.type && info.type !== only)) return '';
     const status = {
       waiting: 'en attente d’un adversaire', mine: '<b>à toi de jouer</b>', theirs: `au tour de ${esc(info.opp)}`, over: 'partie terminée', full: 'salon complet',
     }[info.status];
-    return `<div class="it"><span><b class="mono">${code}</b>${info.opp && info.status !== 'waiting' ? ` · contre ${esc(info.opp)}` : ''}<br><span class="small muted">${status}</span></span><span class="row tight"><button class="btn small-btn" data-act="resume" data-v="${code}">Reprendre</button><button class="pdel" data-act="forget" data-v="${code}" aria-label="Retirer ${code} de la liste">✕</button></span></div>`;
+    return `<div class="it"><span><b class="mono">${code}</b>${info.type && !only ? ` · ${GAMES[info.type].name}` : ''}${info.opp && info.status !== 'waiting' ? ` · contre ${esc(info.opp)}` : ''}<br><span class="small muted">${status}</span></span><span class="row tight"><button class="btn small-btn" data-act="resume" data-v="${code}">Reprendre</button><button class="pdel" data-act="forget" data-v="${code}" aria-label="Retirer ${code} de la liste">✕</button></span></div>`;
   }).join('');
+  if (!rows.replace(/\s/g, '')) return '';
   return `<section class="card"><h2>Tes salons</h2><div class="hist">${rows}</div></section>`;
 }
 
@@ -229,14 +247,14 @@ function fetchRoomInfo(code) {
     if (!P[1]) status = s === 0 ? 'waiting' : 'full';
     else if (s < 0) status = 'full';
     else if (!g || g.status === 'over') status = 'over';
-    else if ((g.status === 'play' && g.turn === s) || (g.status === 'decorate' && !(g.deco && g.deco[s]))) status = 'mine';
-    ui.roomInfo[code] = { status, opp };
+    else if (isMineIn(g, s, roomType(r, g))) status = 'mine';
+    ui.roomInfo[code] = { status, opp, type: roomType(r, g) };
     render();
   }).catch(() => { ui.roomInfo[code] = { status: 'over', opp: '' }; });
 }
 
 function historyHTML() {
-  const h = LS.get(histKey(), []);
+  const h = LS.get(histKey(), []).filter((x) => (x.game || 'azul') === ui.gameSel);
   if (!h.length) return '';
   const by = {};
   h.forEach((x) => {
@@ -249,35 +267,69 @@ function historyHTML() {
     const res = x.res === 't' ? 'Égalité' : x.res === 'w' ? 'Victoire' : 'Défaite';
     return `<div class="it"><span>${date} · contre ${esc(x.opp.name)} · <b>${res}</b></span><span class="num">${x.my} – ${x.their}</span></div>`;
   }).join('');
-  return `<section class="card"><div class="card-h"><h2>Bilan de ${esc(me().name)}</h2><span class="muted small">${h.length} partie${h.length > 1 ? 's' : ''}</span></div>${tallies}<div class="hist">${list}</div></section>`;
+  return `<section class="card"><div class="card-h"><h2>Bilan de ${esc(me().name)} · ${GAMES[ui.gameSel].name}</h2><span class="muted small">${h.length} partie${h.length > 1 ? 's' : ''}</span></div>${tallies}<div class="hist">${list}</div></section>`;
 }
 
 const seg = (key, opts) => `<div class="seg" style="--n:${opts.length}">${opts.map(([v, l]) => `<button data-act="set" data-key="${key}" data-v="${v}" aria-pressed="${ui[key] === v}">${l}</button>`).join('')}</div>`;
 
+function statusLine() {
+  return backend.kind === 'local'
+    ? '<div class="banner-warn"><b>Mode test.</b> Les salons restent dans ce navigateur : impossible de jouer entre deux téléphones dans ce mode. <button class="link" data-act="leaveLocal">Quitter le mode test</button></div>'
+    : `<p class="netline ${conn ? 'ok' : ''}"><span class="dot"></span>${conn ? 'Connecté au serveur de jeu' : 'Connexion au serveur de jeu…'}</p>`;
+}
+const whoCard = (p) => `<section class="card"><div class="card-h"><div class="whoami">${tile(p.k)}<div><span class="eyebrow">Ton profil</span><h2>${esc(p.name)}</h2></div></div><button class="btn" data-act="profile">Changer</button></div></section>`;
+
+function chooserHTML() {
+  const ckArt = [0, 3, 4, 6, 2, 5].map((c) => `<span class="gem g${c}"></span>`).join('');
+  const azArt = [0, 1, 2, 4].map((k) => tile(k)).join('');
+  return `<div class="hero"><span class="eyebrow">Jeux à deux</span><h1>À quoi jouez-vous ?</h1></div>
+  ${statusLine()}
+  <div class="gamecards">
+    <button class="gamecard az" data-act="pickGame" data-v="azul"><span class="gart az">${azArt}</span><span class="gtxt"><b>${GAMES.azul.name}</b><span>Fabriques, tuiles et mur de palais. D’après ${GAMES.azul.from}.</span></span></button>
+    <button class="gamecard ck" data-act="pickGame" data-v="chakra"><span class="gart ck">${ckArt}</span><span class="gtxt"><b>${GAMES.chakra.name}</b><span>Énergies, méditation et chakras harmonisés. D’après ${GAMES.chakra.from}.</span></span></button>
+  </div>
+  ${whoCard(me())}
+  <section class="card"><h2>Rejoindre une partie</h2>${joinField()}<p class="small muted">Le code ouvre le bon jeu automatiquement.</p></section>
+  ${roomsListHTML(null)}`;
+}
+const joinField = () => `<div class="field"><label class="eyebrow" for="jcode">Code du salon</label>
+    <div class="joinrow"><input class="input mono code-in" id="jcode" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE" value="${esc(ui.joinCode)}"><button class="btn primary" data-act="join" ${ui.pending ? 'disabled' : ''}>Rejoindre</button></div></div>`;
+
 function lobbyHTML() {
   const p = me();
-  return `<div class="hero"><span class="eyebrow">Faïence à deux</span><h1>Un mur chacun, un seul sac de tuiles.</h1></div>
-  <section class="card"><div class="card-h"><div class="whoami">${tile(p.k)}<div><span class="eyebrow">Ton profil</span><h2>${esc(p.name)}</h2></div></div><button class="btn" data-act="profile">Changer</button></div></section>
+  const ckGame = ui.gameSel === 'chakra';
+  const hero = ckGame ? 'Nourrir, aligner et harmoniser ses chakras.' : 'Un mur chacun, un seul sac de tuiles.';
+  const opts = ckGame ? '' : `<div class="field"><span class="eyebrow">Mur</span>${seg('newMode', [['color', 'Coloré'], ['gray', 'Gris']])}
+      <p class="small muted">${ui.newMode === 'gray' ? 'Tu choisis la case de chaque tuile. Une couleur au plus par ligne et par colonne.' : 'Chaque couleur a sa case imprimée sur le mur.'}</p></div>`;
+  return `<button class="link back" data-act="chooser">← Changer de jeu</button>
+  <div class="hero"><span class="eyebrow">${GAMES[ui.gameSel].name}</span><h1>${hero}</h1></div>
+  ${statusLine()}
+  ${whoCard(p)}
   <section class="card"><h2>Nouvelle partie</h2>
-    <div class="field"><span class="eyebrow">Mur</span>${seg('newMode', [['color', 'Coloré'], ['gray', 'Gris']])}
-      <p class="small muted">${ui.newMode === 'gray' ? 'Tu choisis la case de chaque tuile. Une couleur au plus par ligne et par colonne.' : 'Chaque couleur a sa case imprimée sur le mur.'}</p></div>
+    ${opts}
     <div class="field"><span class="eyebrow">Qui commence</span>${seg('newStart', [['me', 'Moi'], ['them', 'L’autre'], ['rand', 'Au hasard']])}</div>
     <button class="btn primary" data-act="createRoom" ${ui.pending ? 'disabled' : ''}>${ui.pending ? 'Création…' : 'Créer le salon'}</button>
     <p class="small muted">Tu obtiens un code à 5 caractères à donner à ton adversaire.</p>
   </section>
-  <section class="card"><h2>Rejoindre une partie</h2>
-    <div class="field"><label class="eyebrow" for="jcode">Code du salon</label>
-    <div class="joinrow"><input class="input mono code-in" id="jcode" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE" value="${esc(ui.joinCode)}"><button class="btn primary" data-act="join" ${ui.pending ? 'disabled' : ''}>Rejoindre</button></div></div>
-  </section>
-  ${roomsListHTML()}
+  <section class="card"><h2>Rejoindre une partie</h2>${joinField()}</section>
+  ${roomsListHTML(ui.gameSel)}
   ${historyHTML()}
-  <section class="card"><h2>Comment jouer</h2>${howHTML()}<p class="small muted">La partie se joue téléphone à l’horizontale. Si la rotation automatique est bloquée, l’écran se tourne tout seul : tourne ton téléphone vers la gauche.</p></section>
-  ${backend.kind === 'local' ? '<p class="small muted center">Mode test : les salons restent dans ce navigateur. <button class="link" data-act="leaveLocal">Quitter le mode test</button></p>' : ''}`;
+  <section class="card"><h2>Comment jouer</h2>${ckGame ? chakraHowHTML() : howHTML()}<p class="small muted">La partie se joue téléphone à l’horizontale. Si la rotation automatique est bloquée, l’écran se tourne tout seul : tourne ton téléphone vers la gauche.</p></section>
+`;
+}
+
+function chakraHowHTML() {
+  return `<div class="how"><ol>
+    <li><b>Recevoir :</b> 1 à 3 énergies de couleurs différentes dans un même courant du Maya (si le courant a une énergie noire, tu dois la prendre), posées toutes ensemble dans les bulles de Bhagya ou sur un chakra (avec un jeton Inspiration dans l’encoche).</li>
+    <li><b>Canaliser :</b> pose un jeton Inspiration sur une action libre et fais tous ses déplacements. Chaque traversée demande une place libre ; les chakras harmonisés sont sautés.</li>
+    <li><b>Méditer :</b> récupère tes jetons posés sur les actions et prends un jeton Méditation : tu découvres en secret la valeur de plénitude de ce chakra.</li>
+  </ol><p class="muted small">Pas plus de 3 énergies d’une même couleur (hors noires) : au-delà, l’adversaire choisit celle qui retourne au sac. Fin quand un joueur harmonise 5 chakras, tour terminé. Points : valeur de chaque chakra harmonisé (1 à 4), 1 par énergie noire apaisée dans la Terre, +2 pour le plus de chakras harmonisés alignés depuis le rouge.</p></div>`;
 }
 
 function waitingHTML() {
   const url = location.origin + location.pathname + '#' + roomCode;
-  return `<div class="hero"><span class="eyebrow">Salon créé · ${modeName(game.mode)}</span><h1>En attente de ton adversaire</h1></div>
+  const label = isCk() ? GAMES.chakra.name : `${GAMES.azul.name} · ${modeName(game.mode)}`;
+  return `<div class="hero"><span class="eyebrow">Salon créé · ${label}</span><h1>En attente de ton adversaire</h1></div>
   <section class="card center-card"><span class="eyebrow">Code du salon</span><div class="bigcode mono" aria-label="Code ${roomCode.split('').join(' ')}">${roomCode}</div>
     <div class="row"><button class="btn primary" data-act="share">Partager le lien</button><button class="btn" data-act="copyCode">Copier le code</button></div>
     <p class="small muted sel">${esc(url)}</p></section>
@@ -287,6 +339,7 @@ function waitingHTML() {
 }
 
 function resultHTML() {
+  if (isCk()) return ChakraUI.resultHTML();
   const d = game;
   const s = Math.max(0, mySeat());
   const o = 1 - s;
@@ -474,6 +527,7 @@ function summaryOV(d, my) {
 }
 
 function stageHTML() {
+  if (isCk()) return ChakraUI.stageHTML();
   const d = game;
   const s = mySeat();
   const o = 1 - s;
@@ -503,7 +557,7 @@ function stageHTML() {
 function screen() {
   if (!backend) return 'setup';
   if (!me() || ui.profileScreen) return 'profile';
-  if (!roomCode) return 'lobby';
+  if (!roomCode) return ui.gameSel ? 'lobby' : 'chooser';
   if (room === undefined || !game) return 'loading';
   const s = mySeat();
   if (s < 0) return 'full';
@@ -532,6 +586,7 @@ function draw() {
     page.hidden = true;
     if (page.firstChild) page.innerHTML = '';
     stage.hidden = false;
+    stage.classList.toggle('ck', isCk());
     $('stage-in').innerHTML = stageHTML();
     if ($('toast').parentNode !== stage) stage.appendChild($('toast'));
     layoutStage();
@@ -542,7 +597,7 @@ function draw() {
   if ($('toast').parentNode !== document.body) document.body.appendChild($('toast'));
   page.hidden = false;
   const html = {
-    setup: setupHTML, profile: profileHTML, lobby: lobbyHTML, waiting: waitingHTML, result: resultHTML, full: fullHTML,
+    setup: setupHTML, profile: profileHTML, chooser: chooserHTML, lobby: lobbyHTML, waiting: waitingHTML, result: resultHTML, full: fullHTML,
     loading: () => '<p class="muted pad">Connexion au salon…</p>',
   }[sc]();
   page.innerHTML = `<main class="wrap">${html}</main>`;
@@ -588,7 +643,7 @@ function closeRoom() {
   ui.ov = null; ui.zoom = null; ui.rematchMode = null; ui.confirmAbandon = false; ui.myTurnPrev = false;
   document.title = BASE_TITLE;
 }
-function goHome() { closeRoom(); ui.roomInfo = {}; render(); window.scrollTo(0, 0); }
+function goHome() { if (roomCode && game) ui.gameSel = roomType(room, game); closeRoom(); ui.roomInfo = {}; render(); window.scrollTo(0, 0); }
 
 function onRoom(r) {
   if (!r) {
@@ -603,7 +658,7 @@ function onRoom(r) {
   try { game = JSON.parse(r.game); } catch (e) { game = null; }
   if (!game) { render(); return; }
   const key = roomCode + ':' + game.gameNo + ':' + game.seq;
-  if (key !== ui.seqKey) { ui.seqKey = key; ui.sel = null; ui.staged = null; ui.zoom = null; ui.confirmAbandon = false; if (ui.ov === 'menu') ui.ov = null; }
+  if (key !== ui.seqKey) { ui.seqKey = key; ui.sel = null; ui.staged = null; ui.zoom = null; ui.confirmAbandon = false; if (ui.ov === 'menu') ui.ov = null; ChakraUI.reset(); ChakraUI.autoOverlay(); }
   const s = mySeat();
   const rs = game.roundSummary;
   const sumKey = `faience:sum:${roomCode}:${game.gameNo}:${rs && rs.round}`;
@@ -622,13 +677,18 @@ function recordHistory() {
   if (h.some((x) => x.key === key)) return;
   const o = 1 - s, w = game.result.winner;
   const P = players();
-  h.unshift({ key, at: game.endedAt || Date.now(), mode: game.mode, opp: { name: P[o].name, k: P[o].k }, my: game.result.final[s], their: game.result.final[o], res: w === -1 ? 't' : w === s ? 'w' : 'l' });
+  h.unshift({ key, game: roomType(room, game), at: game.endedAt || Date.now(), mode: game.mode, opp: { name: P[o].name, k: P[o].k }, my: game.result.final[s], their: game.result.final[o], res: w === -1 ? 't' : w === s ? 'w' : 'l' });
   LS.set(histKey(), h.slice(0, 200));
 }
 
+function isMineIn(g, s, type) {
+  if (!g || s < 0) return false;
+  if (type === 'chakra') return ChakraUI.isMine(g, s);
+  return (g.status === 'play' && g.turn === s) || (g.status === 'decorate' && !(g.deco && g.deco[s]));
+}
 function notifyTurn() {
   const s = mySeat();
-  const mine = s >= 0 && !!players()[1] && !!game && ((game.status === 'play' && game.turn === s) || (game.status === 'decorate' && !(game.deco && game.deco[s])));
+  const mine = !!players()[1] && isMineIn(game, s, roomType(room, game));
   if (mine && !ui.myTurnPrev) { try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) { /* unsupported */ } }
   ui.myTurnPrev = mine;
   document.title = mine ? '● À toi · ' + BASE_TITLE : BASE_TITLE;
@@ -641,12 +701,12 @@ async function roomTx(fn) {
   render();
   let err = null, res = null;
   try {
-    res = await backend.tx(roomCode, (cur) => {
+    res = await txT(roomCode, (cur) => {
       err = null;
       if (!cur) return cur;
       try { return fn(cur, JSON.parse(cur.game)); } catch (e) { err = e.message || String(e); return undefined; }
     });
-  } catch (e) { err = 'Connexion impossible. Vérifie le réseau et réessaie.'; }
+  } catch (e) { err = netErr(e); }
   ui.pending = false;
   if (err) toast(err);
   else if (res && res.committed && !res.room) toast('Ce salon n’existe plus.');
@@ -675,7 +735,8 @@ function writeGame(cur, st, prev) {
 async function createRoom() {
   const p = me();
   const startSeat = ui.newStart === 'me' ? 0 : ui.newStart === 'them' ? 1 : (Math.random() < 0.5 ? 0 : 1);
-  const st = Engine.newGame({ mode: ui.newMode, startSeat });
+  const type = ui.gameSel || 'azul';
+  const st = type === 'chakra' ? ChakraUI.newGame(startSeat) : Engine.newGame({ mode: ui.newMode, startSeat });
   Object.assign(st, { seq: 1, gameNo: 1, firstSeat: startSeat });
   ui.pending = true;
   render();
@@ -683,12 +744,12 @@ async function createRoom() {
     const code = rand(5, ALPHA);
     let res;
     try {
-      res = await backend.tx(code, (cur) => (cur ? undefined : {
-        v: 1, code, createdAt: Date.now(), updatedAt: Date.now(),
+      res = await txT(code, (cur) => (cur ? undefined : {
+        v: 1, code, type, createdAt: Date.now(), updatedAt: Date.now(),
         players: [{ id: p.id, name: p.name, k: p.k }], game: JSON.stringify(st), tally: { w0: 0, w1: 0, t: 0 },
       }));
     } catch (e) {
-      ui.pending = false; toast('Connexion impossible. Vérifie le réseau et réessaie.'); render(); return;
+      ui.pending = false; toast(netErr(e)); render(); return;
     }
     if (res.committed) { ui.pending = false; openRoom(code); return; }
   }
@@ -705,7 +766,7 @@ async function joinRoom(raw) {
   ui.pending = true;
   render();
   try {
-    res = await backend.tx(code, (cur) => {
+    res = await txT(code, (cur) => {
       err = null;
       if (!cur) return cur;
       const P = Array.isArray(cur.players) ? cur.players : [cur.players && cur.players[0], cur.players && cur.players[1]];
@@ -715,7 +776,7 @@ async function joinRoom(raw) {
       cur.updatedAt = Date.now();
       return cur;
     });
-  } catch (e) { err = 'Connexion impossible. Vérifie le réseau et réessaie.'; }
+  } catch (e) { err = netErr(e); }
   ui.pending = false;
   if (err) { toast(err); render(); return; }
   if (!res || !res.room) { toast(`Aucun salon ${code}. Vérifie le code.`); render(); return; }
@@ -742,7 +803,7 @@ const act = {
     if (!SS.get('faience:me', null)) meId = null;
     boot2();
   },
-  leaveLocal() { SS.del('faience:local'); location.search = ''; location.reload(); },
+  leaveLocal() { SS.del('faience:local'); location.href = location.pathname; },
   setPk(el) { ui.pk = +el.dataset.v; render(); },
   createProfile() {
     const name = ui.pname.trim().replace(/\s+/g, ' ').slice(0, 18);
@@ -790,7 +851,7 @@ const act = {
   async cancelRoom() {
     const code = roomCode;
     let res;
-    try { res = await backend.tx(code, (cur) => { if (!cur) return cur; const P = Array.isArray(cur.players) ? cur.players : [cur.players[0], cur.players[1]]; return P[1] ? undefined : null; }); } catch (e) { toast('Connexion impossible.'); return; }
+    try { res = await txT(code, (cur) => { if (!cur) return cur; const P = Array.isArray(cur.players) ? cur.players : [cur.players[0], cur.players[1]]; return P[1] ? undefined : null; }); } catch (e) { toast(netErr(e)); return; }
     if (res.committed) { forgetRoom(code); goHome(); toast('Salon fermé.'); } else toast('Ton adversaire vient de rejoindre : la partie commence.');
   },
   zoom(el) { ui.zoom = +el.dataset.i; ui.ov = null; render(); },
@@ -821,7 +882,9 @@ const act = {
   },
   opp() { ui.ov = 'opp'; ui.zoom = null; render(); },
   menu() { ui.ov = 'menu'; ui.zoom = null; ui.confirmAbandon = false; render(); },
-  closeOv() { ui.ov = null; ui.zoom = null; render(); },
+  closeOv() { ui.ov = null; ui.zoom = null; ChakraUI.closeOverlays(); render(); },
+  pickGame(el) { ui.gameSel = el.dataset.v; render(); window.scrollTo(0, 0); },
+  chooser() { ui.gameSel = null; render(); window.scrollTo(0, 0); },
   closeSummary() {
     const rs = game && game.roundSummary;
     if (rs) SS.set(`faience:sum:${roomCode}:${game.gameNo}:${rs.round}`, true);
@@ -832,9 +895,10 @@ const act = {
   abandonYes() {
     const s = mySeat();
     ui.ov = null;
+    ChakraUI.closeOverlays();
     roomTx((cur, g) => {
       if (g.status === 'over') throw new Error('La partie est déjà terminée.');
-      const st = Engine.clone(g);
+      const st = JSON.parse(JSON.stringify(g));
       st.status = 'over';
       st.result = { abandoned: true, by: s };
       return writeGame(cur, st, g);
@@ -845,7 +909,7 @@ const act = {
     roomTx((cur, g) => {
       if (g.status !== 'over') throw new Error('La revanche a déjà commencé.');
       const first = 1 - (g.firstSeat ?? 0);
-      const st = Engine.newGame({ mode, startSeat: first });
+      const st = roomType(cur, g) === 'chakra' ? ChakraUI.newGame(first) : Engine.newGame({ mode, startSeat: first });
       Object.assign(st, { seq: 1, gameNo: (g.gameNo || 1) + 1, firstSeat: first });
       cur.game = JSON.stringify(st);
       cur.updatedAt = Date.now();
@@ -853,6 +917,8 @@ const act = {
     }).then(() => { ui.rematchMode = null; });
   },
 };
+
+Object.assign(act, ChakraUI.actions);
 
 async function copy(text, done) {
   try { await navigator.clipboard.writeText(text); toast(done); } catch (e) { toast(text); }

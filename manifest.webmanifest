@@ -1,6 +1,6 @@
 {
-  "name": "Faïence à deux",
-  "short_name": "Faïence",
+  "name": "Jeux à deux",
+  "short_name": "Jeux à deux",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

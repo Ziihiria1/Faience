@@ -1,6 +1,6 @@
-# Faïence à deux
+# Jeux à deux
 
-Jeu de tuiles de faïence à deux joueurs, chacun sur son téléphone. Site statique pour GitHub Pages ; les parties transitent par une base Firebase Realtime Database gratuite.
+Deux jeux pour deux joueurs, chacun sur son téléphone : **Faïence** (d'après Azul) et **Chakras** (d'après Chakra, jeu de base sans les modules d'extension). Au lancement, on choisit le jeu. Site statique pour GitHub Pages ; les parties transitent par une base Firebase Realtime Database gratuite.
 
 ## Fonctionnement
 
@@ -10,6 +10,16 @@ Jeu de tuiles de faïence à deux joueurs, chacun sur son téléphone. Site stat
 - La partie se joue téléphone à l'horizontale. Si la rotation automatique est bloquée, l'écran se tourne tout seul : tourne le téléphone vers la gauche.
 - L'icône à quatre carrés (ou la vignette de l'adversaire) affiche son plateau.
 - La partie reste dans le salon : on peut fermer la page et reprendre plus tard depuis « Tes salons ». En fin de partie, **Revanche** relance dans le même salon et le compteur de victoires continue.
+
+## Chakras : choix d'interprétation
+
+- Jetons Plénitude : 8 jetons, deux de chaque valeur de 1 à 4 ; 7 sont tirés au hasard pour le Karma.
+- Un chakra harmonisé est verrouillé : ses énergies ne bougent plus, et les déplacements le sautent.
+- Les énergies de couleur ne descendent pas dans la Terre ; seules les noires y sont apaisées.
+- On ne remonte pas d'énergie dans les bulles de Bhagya.
+- Bonus d'alignement : chakras harmonisés consécutifs en partant du rouge ; +2 au(x) joueur(s) qui en ont le plus (au moins 1).
+- Si le sac et le Maya sont vides, la partie se termine à la fin du tour, comme pour 5 chakras harmonisés.
+- Les valeurs de plénitude sont cachées à l'écran mais présentes dans les données du salon.
 
 ## Installation (une fois, ~10 minutes)
 
@@ -48,7 +58,9 @@ Ouvre `index.html?local` (ou le bouton « Tester sur cet appareil ») dans deux 
 | --- | --- |
 | `index.html` | Page unique |
 | `style.css` | Mise en forme (portrait pour les menus, paysage pour la partie) |
-| `engine.js` | Règles du jeu (pur, sans réseau) |
+| `engine.js` | Règles de Faïence (pur, sans réseau) |
+| `chakra-engine.js` | Règles de Chakras (pur, sans réseau) |
+| `chakra-ui.js` | Écran de partie de Chakras |
 | `backend.js` | Accès Firebase, et stockage local pour le mode test |
 | `app.js` | Écrans et interactions |
 | `config.js` | Configuration Firebase à remplir |
