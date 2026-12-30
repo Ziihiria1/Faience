@@ -12,6 +12,14 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const tile = (k, cls = '') => (k === Engine.TOKEN ? `<span class="tile tok ${cls}">1</span>` : `<span class="tile k${k} ${cls}"></span>`);
 const tiles = (n, k) => `${n} tuile${n > 1 ? 's' : ''} ${ADJ[k][n > 1 ? 1 : 0]}`;
+const svg = (d, sz = 20) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  back: svg('<path d="M15 5l-7 7 7 7"/>'),
+  next: svg('<path d="M9 5l7 7-7 7"/>'),
+  close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+  menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+  eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/>', '70%'),
+};
 const modeName = (m) => (m === 'gray' ? 'mur gris' : 'mur coloré');
 
 function storage(get) {
@@ -66,7 +74,8 @@ function setMe(id) { meId = id; SS.set('faience:me', id); LS.set('faience:last',
 const roomsKey = () => 'faience:rooms:' + meId;
 const histKey = () => 'faience:hist:' + meId;
 const myRooms = () => LS.get(roomsKey(), []);
-function rememberRoom(code) { LS.set(roomsKey(), [{ code, at: Date.now() }, ...myRooms().filter((r) => r.code !== code)].slice(0, 8)); }
+// Each entry keeps the last known status, so the list is right at once instead of showing a loading state.
+function rememberRoom(code) { const L = myRooms(), old = L.find((r) => r.code === code); LS.set(roomsKey(), [{ ...old, code, at: Date.now() }, ...L.filter((r) => r.code !== code)].slice(0, 8)); }
 function forgetRoom(code) { LS.set(roomsKey(), myRooms().filter((r) => r.code !== code)); delete ui.roomInfo[code]; }
 
 /* ---------- Room state ---------- */
@@ -76,8 +85,9 @@ let game = null;   // parsed engine state of room.game
 let unwatch = null;
 const ui = {
   sel: null, staged: null, plan: null, planKey: null, pending: false, zoom: null, ov: null, confirmAbandon: false,
-  newMode: 'color', newStart: 'rand', rematchMode: null, joinCode: '', pname: '', pk: null,
+  newMode: 'color', newStart: 'rand', ...LS.get('faience:prefs', {}), rematchMode: null, joinCode: '', pname: '', pk: null,
   profileScreen: false, confirmDel: null, roomInfo: {}, seqKey: null, myTurnPrev: false, gameSel: null,
+  err: null, undo: null, fold: {},
 };
 
 const players = () => {
@@ -92,14 +102,25 @@ const em = (s) => (players()[s] ? tile(players()[s].k) : '<span class="tile tok"
 function resetSel() { ui.sel = null; ui.staged = null; ui.plan = null; ui.zoom = null; }
 
 let toastTimer = null;
-function toast(msg) {
+// opt: { label, run } adds one button, e.g. to undo. Errors tied to a field go next to that field instead (see fieldErr).
+function toast(msg, opt) {
   const t = $('toast');
   const host = $('stage').hidden ? document.body : $('stage');
   if (t.parentNode !== host) host.appendChild(t);
-  t.textContent = msg;
+  ui.undo = opt ? opt.run : null;
+  t.innerHTML = `<span>${esc(msg)}</span>${opt ? `<button data-act="undo">${esc(opt.label)}</button>` : ''}`;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 3600);
+  toastTimer = setTimeout(() => { t.hidden = true; ui.undo = null; }, opt ? 7000 : Math.max(3600, msg.length * 70));
+}
+const errHTML = (id) => (ui.err && ui.err.id === id ? `<p class="ferr" id="${id}-err" role="alert">${esc(ui.err.msg)}</p>` : '');
+const errAttr = (id) => (ui.err && ui.err.id === id ? `aria-invalid="true" aria-describedby="${id}-err"` : '');
+// Shows an error under its field and keeps it until the field changes.
+function fieldErr(id, msg) {
+  ui.err = { id, msg };
+  render();
+  const el = $(id);
+  if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); } else { ui.err = null; toast(msg); }
 }
 
 /* ---------- Board rendering ---------- */
@@ -175,14 +196,22 @@ function wallOnly(b, mode) {
 
 function howHTML() {
   return `<div class="how"><ol>
-    <li>Touche une fabrique pour l’agrandir, puis une couleur. Les tuiles du centre se touchent directement.</li>
+    <li>Touche une fabrique pour l’agrandir, puis une couleur. Au centre, touche directement une couleur : tu prends toutes ses tuiles.</li>
     <li>Touche une ligne de ton plateau, ou le plancher. Les tuiles apparaissent en pointillés.</li>
     <li><b>Valider</b> envoie le coup. <b>Annuler</b> remet tout en place.</li>
   </ol>
-  <p class="muted small">Les nombres verts sur les lignes complètes donnent les points que tu marquerais si la manche s’arrêtait maintenant. L’icône à quatre carrés affiche le plateau de ton adversaire.</p></div>`;
+  <p class="muted small">Les nombres verts sur les lignes complètes donnent les points que tu marquerais si la manche s’arrêtait maintenant. Touche le nom de ton adversaire, en haut, pour voir son plateau.</p></div>`;
 }
 
 /* ---------- Portrait screens ---------- */
+// Same bar on every page: back on the left, where you are, your profile on the right.
+function barHTML(label, { back = '', chip = false, h1 = false } = {}) {
+  const p = me();
+  const T = h1 ? 'h1 tabindex="-1"' : 'span';
+  return `<header class="bar">${back ? `<button class="iconbtn" data-act="back" aria-label="${back}">${ICON.back}</button>` : ''}<${T} class="bar-t">${label}</${h1 ? 'h1' : 'span'}>${chip && p ? `<button class="mechip" data-act="profile" aria-label="Profil ${esc(p.name)} : changer">${tile(p.k)}<span>${esc(p.name)}</span></button>` : ''}</header>`;
+}
+const heroHTML = (title, sub = '') => `<div class="hero"><h1 tabindex="-1">${title}</h1>${sub}</div>`;
+const foldHTML = (id, title, body) => `<details class="card fold" data-fold="${id}" ${ui.fold[id] ? 'open' : ''}><summary><h2>${title}</h2>${ICON.next}</summary>${body}</details>`;
 function setupHTML() {
   let why;
   if (window.__cfgErr) why = `Le fichier <b>config.js</b> contient une erreur et n’a pas été lu (${esc(window.__cfgErr)}). Il ne doit contenir que le bloc <code>window.FAIENCE_CONFIG = { firebase: { … } }</code>, sans lignes <code>import</code> ni <code>initializeApp</code>.`;
@@ -190,7 +219,7 @@ function setupHTML() {
   else if (cfgOK && !window.firebase) why = 'La configuration Firebase est renseignée, mais la bibliothèque Firebase ne s’est pas chargée. Vérifie ta connexion puis recharge la page.';
   else if (CFG.firebase && !cfgOK) why = 'Le fichier <b>config.js</b> est lu mais incomplet : il manque des valeurs (apiKey, databaseURL…) ou il reste des COLLE-ICI.';
   else why = 'Pour relier vos deux téléphones, ce site a besoin d’une base Firebase gratuite. Renseigne le fichier <b>config.js</b> en suivant le README du dépôt.';
-  return `<div class="hero"><span class="eyebrow">Jeux à deux</span><h1>Configuration requise</h1></div>
+  return `${barHTML(BASE_TITLE)}${heroHTML('Configuration requise')}
   <section class="card"><p>${why}</p>
   <button class="btn" data-act="useLocal">Tester sur cet appareil (deux onglets)</button>
   <p class="small muted">Le mode test garde les parties dans ce navigateur : il ne relie pas deux téléphones.</p></section>`;
@@ -205,53 +234,68 @@ function profileHTML() {
       return `<div class="prow confirm"><span>Supprimer <b>${esc(p.name)}</b> de ce téléphone, avec son bilan ?</span><div class="row"><button class="btn" data-act="delNo">Non</button><button class="btn danger" data-act="delYes" data-v="${p.id}">Supprimer</button></div></div>`;
     }
     const cur = p.id === meId;
-    return `<div class="prow"><button class="pbtn" data-act="useProfile" data-v="${p.id}" aria-pressed="${cur}">${tile(p.k)}<span class="pn">${esc(p.name)}</span>${cur ? '<span class="chip">Actif</span>' : ''}</button><button class="pdel" data-act="delAsk" data-v="${p.id}" aria-label="Supprimer ${esc(p.name)}">✕</button></div>`;
+    return `<div class="prow"><button class="pbtn" data-act="useProfile" data-v="${p.id}" aria-pressed="${cur}">${tile(p.k)}<span class="pn">${esc(p.name)}</span>${cur ? '<span class="chip">Actif</span>' : ''}</button><button class="pdel" data-act="delAsk" data-v="${p.id}" aria-label="Supprimer ${esc(p.name)}">${ICON.close}</button></div>`;
   }).join('');
   const emb = [0, 1, 2, 3, 4].map((k) => `<button data-act="setPk" data-v="${k}" aria-pressed="${ui.pk === k}" aria-label="Emblème ${ADJ[k][0]}">${tile(k)}</button>`).join('');
-  return `<div class="hero"><span class="eyebrow">Jeux à deux</span><h1>${list.length ? 'Qui joue sur ce téléphone ?' : 'Crée ton profil'}</h1></div>
-  ${list.length ? `<section class="card"><div class="card-h"><h2>Profils</h2>${me() ? '<button class="btn" data-act="profileClose">Retour</button>' : ''}</div><div class="plist">${rows}</div></section>` : ''}
+  return `${barHTML(BASE_TITLE, { back: me() ? 'Retour' : '' })}${heroHTML(list.length ? 'Qui joue sur ce téléphone ?' : 'Crée ton profil')}
+  ${!list.length && ui.joinCode ? `<p class="invite">Invitation au salon <b class="mono">${esc(ui.joinCode)}</b>. La partie s’ouvre dès que ton profil est créé.</p>` : ''}
+  ${list.length ? `<section class="card"><h2>Profils</h2><div class="plist">${rows}</div></section>` : ''}
   <section class="card"><h2>${list.length ? 'Nouveau profil' : 'Ton nom et ton emblème'}</h2>
-    <div class="field"><label class="eyebrow" for="pname">Nom</label><input class="input" id="pname" maxlength="18" autocomplete="off" placeholder="Ex. Benjamin" value="${esc(ui.pname)}"></div>
-    <div class="field"><span class="eyebrow">Emblème</span><div class="emb">${emb}</div></div>
+    <div class="field"><label class="lbl" for="pname">Nom</label><input class="input" id="pname" maxlength="18" autocomplete="off" enterkeyhint="done" placeholder="Ex. Camille" value="${esc(ui.pname)}" ${errAttr('pname')}>${errHTML('pname')}</div>
+    <div class="field"><span class="lbl">Emblème</span><div class="emb">${emb}</div></div>
     <button class="btn primary" data-act="createProfile">Créer le profil</button>
     <p class="small muted">Le profil reste sur ce téléphone. Ton adversaire crée le sien sur son téléphone.</p>
   </section>`;
 }
 
-function roomsListHTML(only) {
-  const list = myRooms();
+const RANK = { mine: 0, theirs: 1, waiting: 2, err: 3, full: 4, over: 5 };
+// type: only that game, or null for all. done: finished games instead of current ones.
+function roomsListHTML(type, done) {
+  const list = myRooms().map(({ code, info }) => {
+    if (!ui.roomInfo[code]) fetchRoomInfo(code, info);
+    return { code, ...ui.roomInfo[code] };
+  }).filter((r) => !r.gone && (!type || !r.type || r.type === type) && (r.status === 'over') === !!done);
   if (!list.length) return '';
-  const rows = list.map(({ code }) => {
-    const info = ui.roomInfo[code];
-    if (!info) { fetchRoomInfo(code); return `<div class="it"><span><b class="mono">${code}</b> · chargement…</span></div>`; }
-    if (info.gone || (only && info.type && info.type !== only)) return '';
-    const status = {
-      waiting: 'en attente d’un adversaire', mine: '<b>à toi de jouer</b>', theirs: `au tour de ${esc(info.opp)}`, over: 'partie terminée', full: 'salon complet',
-    }[info.status];
-    return `<div class="it"><span><b class="mono">${code}</b>${info.type && !only ? ` · ${GAMES[info.type].name}` : ''}${info.opp && info.status !== 'waiting' ? ` · contre ${esc(info.opp)}` : ''}<br><span class="small muted">${status}</span></span><span class="row tight"><button class="btn small-btn" data-act="resume" data-v="${code}">Reprendre</button><button class="pdel" data-act="forget" data-v="${code}" aria-label="Retirer ${code} de la liste">✕</button></span></div>`;
+  list.sort((a, b) => (RANK[a.status] ?? 3) - (RANK[b.status] ?? 3));
+  const rows = list.map((r) => {
+    const opp = r.opp && r.status !== 'waiting' ? `Contre ${esc(r.opp)}` : `Salon <span class="mono">${r.code}</span>`;
+    const st = {
+      waiting: 'Personne n’a encore rejoint', mine: 'À toi de jouer', theirs: 'À son tour de jouer', over: 'Terminée : score et revanche', full: 'Salon complet', err: 'État inconnu : pas de connexion',
+    }[r.status] || 'Chargement…';
+    const g = r.type && !type ? `${GAMES[r.type].name} · ` : '';
+    return `<div class="gamerow ${r.status === 'mine' ? 'mine' : ''}"><button class="go" data-act="resume" data-v="${r.code}"><span class="mini-art ${r.type === 'chakra' ? 'ck' : 'az'}">${r.type === 'chakra' ? '<span class="gem g0"></span><span class="gem g4"></span>' : tile(0) + tile(1)}</span><span class="gr-t"><b>${opp}</b><span>${g}${st}</span></span>${ICON.next}</button><button class="pdel" data-act="forget" data-v="${r.code}" aria-label="Retirer de la liste : ${r.opp ? 'contre ' + esc(r.opp) : 'salon ' + r.code}">${ICON.close}</button></div>`;
   }).join('');
-  if (!rows.replace(/\s/g, '')) return '';
-  return `<section class="card"><h2>Tes salons</h2><div class="hist">${rows}</div></section>`;
+  return `<section class="rooms"><h2>${done ? 'Parties terminées' : 'Parties en cours'}</h2>${rows}</section>`;
 }
 
-function fetchRoomInfo(code) {
-  ui.roomInfo[code] = { status: 'loading', loading: true };
+// Reads a room's status for the lists. Keeps showing the previous status while it loads.
+function fetchRoomInfo(code, prev) {
+  const mine = meId;
+  const save = (info) => {
+    if (meId !== mine) return;
+    const same = JSON.stringify(info) === JSON.stringify(ui.roomInfo[code]);
+    ui.roomInfo[code] = info;
+    if (info.status !== 'err') LS.set(roomsKey(), myRooms().map((r) => (r.code === code ? { ...r, info } : r)));
+    if (!same) render();
+  };
+  if (!ui.roomInfo[code]) ui.roomInfo[code] = prev || {};
   backend.get(code).then((r) => {
+    if (meId !== mine) return;
     if (!r) { forgetRoom(code); ui.roomInfo[code] = { gone: true }; render(); return; }
     let g = null;
     try { g = JSON.parse(r.game); } catch (e) { /* unreadable */ }
     const P = Array.isArray(r.players) ? r.players : [r.players && r.players[0], r.players && r.players[1]];
     const s = P.findIndex((p) => p && p.id === meId);
-    const opp = s >= 0 && P[1 - s] ? P[1 - s].name : (P[0] ? P[0].name : '');
+    const opp = s >= 0 && P[1 - s] ? P[1 - s].name : (s < 0 && P[0] ? P[0].name : '');
     let status = 'theirs';
     if (!P[1]) status = s === 0 ? 'waiting' : 'full';
     else if (s < 0) status = 'full';
     else if (!g || g.status === 'over') status = 'over';
     else if (isMineIn(g, s, roomType(r, g))) status = 'mine';
-    ui.roomInfo[code] = { status, opp, type: roomType(r, g) };
-    render();
-  }).catch(() => { ui.roomInfo[code] = { status: 'over', opp: '' }; });
+    save({ status, opp, type: roomType(r, g) });
+  }).catch(() => save({ ...(ui.roomInfo[code] || {}), status: 'err' }));
 }
+function refreshRooms() { if (backend && me() && !roomCode && !document.hidden) myRooms().forEach((r) => fetchRoomInfo(r.code, r.info)); }
 
 function historyHTML() {
   const h = LS.get(histKey(), []).filter((x) => (x.game || 'azul') === ui.gameSel);
@@ -262,60 +306,55 @@ function historyHTML() {
     r.n++; r[x.res]++;
   });
   const tallies = Object.entries(by).sort((a, b) => b[1].n - a[1].n).map(([opp, r]) => `<div class="tally"><div><div class="big">${r.w}</div><div class="small">${esc(me().name)}</div></div><div class="muted small">${r.t ? `${r.t} nul${r.t > 1 ? 's' : ''}` : '–'}</div><div><div class="big">${r.l}</div><div class="small">${esc(opp)}</div></div></div>`).join('');
-  const list = h.slice(0, 10).map((x) => {
+  const list = h.slice(0, 5).map((x) => {
     const date = new Date(x.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
     const res = x.res === 't' ? 'Égalité' : x.res === 'w' ? 'Victoire' : 'Défaite';
     return `<div class="it"><span>${date} · contre ${esc(x.opp.name)} · <b>${res}</b></span><span class="num">${x.my} – ${x.their}</span></div>`;
   }).join('');
-  return `<section class="card"><div class="card-h"><h2>Bilan de ${esc(me().name)} · ${GAMES[ui.gameSel].name}</h2><span class="muted small">${h.length} partie${h.length > 1 ? 's' : ''}</span></div>${tallies}<div class="hist">${list}</div></section>`;
+  return `<section class="card"><div class="card-h"><h2>Ton bilan</h2><span class="muted small">${h.length} partie${h.length > 1 ? 's' : ''}</span></div>${tallies}<div class="hist">${list}</div></section>`;
 }
 
-const seg = (key, opts) => `<div class="seg" style="--n:${opts.length}">${opts.map(([v, l]) => `<button data-act="set" data-key="${key}" data-v="${v}" aria-pressed="${ui[key] === v}">${l}</button>`).join('')}</div>`;
+const seg = (key, label, opts) => `<div class="seg" role="group" aria-label="${label}" style="--n:${opts.length}">${opts.map(([v, l]) => `<button data-act="set" data-key="${key}" data-v="${v}" aria-pressed="${ui[key] === v}">${l}</button>`).join('')}</div>`;
 
 function statusLine() {
   return backend.kind === 'local'
     ? '<div class="banner-warn"><b>Mode test.</b> Les salons restent dans ce navigateur : impossible de jouer entre deux téléphones dans ce mode. <button class="link" data-act="leaveLocal">Quitter le mode test</button></div>'
     : `<p class="netline ${conn ? 'ok' : ''}"><span class="dot"></span>${conn ? 'Connecté au serveur de jeu' : 'Connexion au serveur de jeu…'}</p>`;
 }
-const whoCard = (p) => `<section class="card"><div class="card-h"><div class="whoami">${tile(p.k)}<div><span class="eyebrow">Ton profil</span><h2>${esc(p.name)}</h2></div></div><button class="btn" data-act="profile">Changer</button></div></section>`;
 
 function chooserHTML() {
   const ckArt = [0, 3, 4, 6, 2, 5].map((c) => `<span class="gem g${c}"></span>`).join('');
   const azArt = [0, 1, 2, 4].map((k) => tile(k)).join('');
-  return `<div class="hero"><span class="eyebrow">Jeux à deux</span><h1>À quoi jouez-vous ?</h1></div>
+  return `${barHTML(BASE_TITLE, { chip: true })}
   ${statusLine()}
+  ${roomsListHTML(null)}
+  ${heroHTML('À quoi jouez-vous ?')}
   <div class="gamecards">
-    <button class="gamecard az" data-act="pickGame" data-v="azul"><span class="gart az">${azArt}</span><span class="gtxt"><b>${GAMES.azul.name}</b><span>Fabriques, tuiles et mur de palais. D’après ${GAMES.azul.from}.</span></span></button>
-    <button class="gamecard ck" data-act="pickGame" data-v="chakra"><span class="gart ck">${ckArt}</span><span class="gtxt"><b>${GAMES.chakra.name}</b><span>Énergies, méditation et chakras harmonisés. D’après ${GAMES.chakra.from}.</span></span></button>
+    <button class="gamecard az" data-act="pickGame" data-v="azul"><span class="gart az" aria-hidden="true">${azArt}</span><span class="gtxt"><b>${GAMES.azul.name}</b><span>Fabriques, tuiles et mur de palais. D’après ${GAMES.azul.from}.</span></span></button>
+    <button class="gamecard ck" data-act="pickGame" data-v="chakra"><span class="gart ck" aria-hidden="true">${ckArt}</span><span class="gtxt"><b>${GAMES.chakra.name}</b><span>Énergies, méditation et chakras harmonisés. D’après ${GAMES.chakra.from}.</span></span></button>
   </div>
-  ${whoCard(me())}
-  <section class="card"><h2>Rejoindre une partie</h2>${joinField()}<p class="small muted">Le code ouvre le bon jeu automatiquement.</p></section>
-  ${roomsListHTML(null)}`;
+  ${joinCard('Le code ouvre le bon jeu automatiquement.')}`;
 }
-const joinField = () => `<div class="field"><label class="eyebrow" for="jcode">Code du salon</label>
-    <div class="joinrow"><input class="input mono code-in" id="jcode" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE" value="${esc(ui.joinCode)}"><button class="btn primary" data-act="join" ${ui.pending ? 'disabled' : ''}>Rejoindre</button></div></div>`;
+const joinCard = (help) => `<section class="card"><h2>Rejoindre une partie</h2><div class="field"><label class="lbl" for="jcode">Code ou lien reçu</label>
+    <div class="joinrow"><input class="input mono code-in" id="jcode" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="ABCDE" value="${esc(ui.joinCode)}" ${errAttr('jcode')}><button class="btn" data-act="join" ${ui.pending ? 'disabled' : ''}>Rejoindre</button></div>${errHTML('jcode') || (help ? `<p class="small muted">${help}</p>` : '')}</div></section>`;
 
 function lobbyHTML() {
-  const p = me();
   const ckGame = ui.gameSel === 'chakra';
-  const hero = ckGame ? 'Nourrir, aligner et harmoniser ses chakras.' : 'Un mur chacun, un seul sac de tuiles.';
-  const opts = ckGame ? '' : `<div class="field"><span class="eyebrow">Mur</span>${seg('newMode', [['color', 'Coloré'], ['gray', 'Gris']])}
+  const opts = ckGame ? '' : `<div class="field"><span class="lbl">Mur</span>${seg('newMode', 'Mur', [['color', 'Coloré'], ['gray', 'Gris']])}
       <p class="small muted">${ui.newMode === 'gray' ? 'Tu choisis la case de chaque tuile. Une couleur au plus par ligne et par colonne.' : 'Chaque couleur a sa case imprimée sur le mur.'}</p></div>`;
-  return `<button class="link back" data-act="chooser">← Changer de jeu</button>
-  <div class="hero"><span class="eyebrow">${GAMES[ui.gameSel].name}</span><h1>${hero}</h1></div>
+  return `${barHTML(GAMES[ui.gameSel].name, { back: 'Changer de jeu', chip: true, h1: true })}
   ${statusLine()}
-  ${whoCard(p)}
+  ${roomsListHTML(ui.gameSel)}
   <section class="card"><h2>Nouvelle partie</h2>
     ${opts}
-    <div class="field"><span class="eyebrow">Qui commence</span>${seg('newStart', [['me', 'Moi'], ['them', 'L’autre'], ['rand', 'Au hasard']])}</div>
+    <div class="field"><span class="lbl">Qui commence</span>${seg('newStart', 'Qui commence', [['me', 'Moi'], ['them', 'L’autre'], ['rand', 'Au hasard']])}</div>
     <button class="btn primary" data-act="createRoom" ${ui.pending ? 'disabled' : ''}>${ui.pending ? 'Création…' : 'Créer le salon'}</button>
     <p class="small muted">Tu obtiens un code à 5 caractères à donner à ton adversaire.</p>
   </section>
-  <section class="card"><h2>Rejoindre une partie</h2>${joinField()}</section>
-  ${roomsListHTML(ui.gameSel)}
+  ${joinCard('')}
+  ${foldHTML('rules', 'Comment jouer', `${ckGame ? chakraHowHTML() : howHTML()}<p class="small muted">La partie se joue téléphone à l’horizontale. Si la rotation automatique est bloquée, l’écran se tourne tout seul : tourne ton téléphone vers la gauche.</p>`)}
   ${historyHTML()}
-  <section class="card"><h2>Comment jouer</h2>${ckGame ? chakraHowHTML() : howHTML()}<p class="small muted">La partie se joue téléphone à l’horizontale. Si la rotation automatique est bloquée, l’écran se tourne tout seul : tourne ton téléphone vers la gauche.</p></section>
-`;
+  ${roomsListHTML(ui.gameSel, true)}`;
 }
 
 function chakraHowHTML() {
@@ -329,13 +368,13 @@ function chakraHowHTML() {
 function waitingHTML() {
   const url = location.origin + location.pathname + '#' + roomCode;
   const label = isCk() ? GAMES.chakra.name : `${GAMES.azul.name} · ${modeName(game.mode)}`;
-  return `<div class="hero"><span class="eyebrow">Salon créé · ${label}</span><h1>En attente de ton adversaire</h1></div>
-  <section class="card center-card"><span class="eyebrow">Code du salon</span><div class="bigcode mono" aria-label="Code ${roomCode.split('').join(' ')}">${roomCode}</div>
+  return `${barHTML(label, { back: 'Retour, le salon reste ouvert' })}${heroHTML('En attente de ton adversaire')}
+  <section class="card center-card"><span class="lbl">Code du salon</span><div class="bigcode mono" aria-label="Code ${roomCode.split('').join(' ')}">${roomCode}</div>
     <div class="row"><button class="btn primary" data-act="share">Partager le lien</button><button class="btn" data-act="copyCode">Copier le code</button></div>
-    <p class="small muted sel">${esc(url)}</p></section>
-  <section class="card"><p>Sur son téléphone, elle ouvre le site, crée son profil, touche <b>Rejoindre une partie</b> et tape ce code. Avec le lien, elle rejoint directement.</p>
-    <p class="small muted">La partie démarre dès qu’elle a rejoint. Tu peux fermer cette page : le salon t’attend dans « Tes salons ».</p>
-    <div class="row"><button class="btn" data-act="home">Accueil</button><button class="btn danger" data-act="cancelRoom">Fermer le salon</button></div></section>`;
+    <p class="small muted selall">${esc(url)}</p></section>
+  <section class="card"><p>Le plus simple : envoie le lien. Il ouvre directement cette partie. Sinon, donne le code, à taper dans <b>Rejoindre une partie</b>.</p>
+    <p class="small muted">La partie démarre toute seule dès que l’autre a rejoint. Tu peux quitter cette page : tu la retrouveras dans « Parties en cours ».</p>
+    <button class="btn danger" data-act="cancelRoom">Fermer le salon</button></section>`;
 }
 
 function resultHTML() {
@@ -344,8 +383,9 @@ function resultHTML() {
   const s = Math.max(0, mySeat());
   const o = 1 - s;
   const t = room.tally || {};
-  let card;
+  let card, head_;
   if (d.result && d.result.abandoned) {
+    head_ = heroHTML('Partie abandonnée');
     card = `<section class="card"><p>${d.result.by === s ? 'Tu as abandonné' : esc(cap(nm(d.result.by))) + ' a abandonné'} la partie en manche ${d.round}.</p></section>`;
   } else {
     const r = d.result;
@@ -353,8 +393,8 @@ function resultHTML() {
     const tie = r.tieBreak && r.winner !== -1 ? '<p class="small muted">Égalité de points, départagée au nombre de lignes complètes.</p>' : '';
     const B = r.bonus;
     const row = (label, f) => `<tr><td>${label}</td><td>${f(s)}</td><td>${f(o)}</td></tr>`;
-    card = `<div class="hero"><span class="eyebrow">Salon ${roomCode} · partie ${d.gameNo || 1} · ${modeName(d.mode)}</span><h1>${esc(head)}</h1><p class="score-line num">${r.final[s]} à ${r.final[o]}</p></div>${tie}
-    <section class="card"><div class="walls2"><div>${wallOnly(d.boards[s], d.mode)}<span class="small">${esc(nm(s))}</span></div><div>${wallOnly(d.boards[o], d.mode)}<span class="small">${esc(nm(o))}</span></div></div>
+    head_ = heroHTML(esc(head), `<p class="score-line num">${r.final[s]} à ${r.final[o]}</p>${tie}`);
+    card = `<section class="card"><h2>Détail du score</h2><div class="walls2"><div>${wallOnly(d.boards[s], d.mode)}<span class="small">${esc(nm(s))}</span></div><div>${wallOnly(d.boards[o], d.mode)}<span class="small">${esc(nm(o))}</span></div></div>
     <table class="sum"><thead><tr><th></th><th>${esc(nm(s))}</th><th>${esc(nm(o))}</th></tr></thead><tbody>
     ${row('Points en jeu', (x) => B[x].before)}
     ${row('Lignes ×2', (x) => '+' + B[x].rows * 2)}
@@ -365,22 +405,36 @@ function resultHTML() {
   if (!ui.rematchMode) ui.rematchMode = d.mode;
   const tl = `<div class="tally"><div><div class="big">${t['w' + s] || 0}</div><div class="small">${esc(nm(s))}</div></div><div class="muted small">${t.t ? `${t.t} nul${t.t > 1 ? 's' : ''}` : 'dans ce salon'}</div><div><div class="big">${t['w' + o] || 0}</div><div class="small">${esc(nm(o))}</div></div></div>`;
   const canPlay = mySeat() >= 0;
-  return `${card}
+  return `${barHTML(`${GAMES.azul.name} · partie ${d.gameNo || 1}`, { back: 'Quitter le salon' })}${head_}
   <section class="card">${tl}
-    ${canPlay ? `<div class="field"><span class="eyebrow">Revanche</span>${seg('rematchMode', [['color', 'Mur coloré'], ['gray', 'Mur gris']])}</div>
+    ${canPlay ? `<div class="field"><span class="lbl">Mur de la revanche</span>${seg('rematchMode', 'Mur de la revanche', [['color', 'Coloré'], ['gray', 'Gris']])}</div>
     <button class="btn primary" data-act="rematch" ${ui.pending ? 'disabled' : ''}>Revanche</button>
     <p class="small muted">${esc(cap(nm(1 - (d.firstSeat ?? 0))))} commencera. La revanche démarre aussi chez ton adversaire.</p>` : ''}
-    <button class="btn" data-act="home">Accueil</button></section>`;
+    <button class="btn" data-act="home">Quitter le salon</button></section>
+  ${card}`;
 }
 
 function fullHTML() {
-  return `<div class="hero"><span class="eyebrow">Salon ${roomCode}</span><h1>Salon complet</h1></div>
+  return `${barHTML(`Salon ${roomCode}`, { back: 'Retour' })}${heroHTML('Salon complet')}
   <section class="card"><p>Deux joueurs ont déjà rejoint ce salon, et ton profil n’en fait pas partie. Si c’est ta partie, choisis le bon profil.</p>
-  <div class="row"><button class="btn" data-act="home">Accueil</button><button class="btn" data-act="profile">Changer de profil</button></div></section>`;
+  <button class="btn primary" data-act="profile">Changer de profil</button></section>`;
 }
 
 /* ---------- Game stage (landscape) ---------- */
 const OPP_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.6" fill="currentColor"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="8" height="8" rx="1.6" fill="currentColor"/></svg>';
+
+// Player badges at the top of both games. The opponent's one opens their board.
+function pillHTML(x, { turn, score, unit, act: a }) {
+  const mine = x === mySeat();
+  const inner = `${em(x)}${turn ? '<span class="tm" aria-hidden="true"></span>' : ''}<span class="pn">${mine ? 'Toi' : esc(nm(x))}</span><b class="num">${score}</b>`;
+  const cls = `pill ${turn ? 'turn' : ''}`;
+  return mine
+    ? `<div class="${cls}" role="group" aria-label="Toi : ${unit}${turn ? ', à toi de jouer' : ''}">${inner}</div>`
+    : `<button class="${cls} opp" data-act="${a}" aria-label="Voir le plateau de ${esc(nm(x))} : ${unit}${turn ? ', en train de jouer' : ''}">${inner}${OPP_ICON}</button>`;
+}
+const MENU_BTN = `<button class="iconbtn" data-act="menu" aria-label="Menu de la partie">${ICON.menu}</button>`;
+const CLOSE_BTN = `<button class="iconbtn" data-act="closeOv" aria-label="Fermer">${ICON.close}</button>`;
+const dlg = (kind, label, cls, body, dismiss = 'closeOv') => `<div class="ov" data-k="${kind}" ${dismiss ? `data-act="${dismiss}"` : ''}><div class="ovp ${cls}" role="dialog" aria-modal="true" aria-label="${label}" tabindex="-1" data-act="noop">${body}</div></div>`;
 
 function decoState(d, my) {
   const b = d.boards[my];
@@ -427,6 +481,7 @@ function myBoardHTML(d, my, active) {
   return `<section class="gcard plateau" id="myboard"><div class="gh"><span class="eyebrow">Manche ${d.round} · ${modeName(d.mode)}</span><span class="num"><b>${b.score}</b> pts</span></div>${boardHTML(view, { mode: d.mode, ghostFrom, valid, gains, cand, planCells, cur })}${proj}</section>`;
 }
 
+const groups = (f) => [...new Set(f)].map((k) => tiles(f.filter((x) => x === k).length, k)).join(', ');
 function sourcesHTML(d, active) {
   const fabs = d.factories.map((f, i) => {
     const inner = f.map((k) => {
@@ -434,26 +489,32 @@ function sourcesHTML(d, active) {
       const dim = ui.sel && ui.sel.src === 'f' + i && !sel;
       return `<span class="pick ${sel ? 'sel' : ''} ${dim ? 'dim' : ''}">${tile(k)}</span>`;
     }).join('');
-    return `<button class="fab" data-act="zoom" data-i="${i}" ${f.length ? '' : 'disabled'} aria-label="Agrandir la fabrique ${i + 1}"><span class="lbl">${i + 1}</span>${inner}</button>`;
+    return `<button class="fab" data-act="zoom" data-i="${i}" ${f.length ? '' : 'disabled'} aria-label="Fabrique ${i + 1} : ${f.length ? groups(f) : 'vide'}"><span class="lbl">${i + 1}</span>${inner}</button>`;
   }).join('');
   let centre = '';
-  if (d.tokenInCenter) centre += `<span class="pick ${ui.sel && ui.sel.src === 'c' ? 'sel' : ''}">${tile(Engine.TOKEN)}</span>`;
-  centre += d.center.map((k) => {
+  if (d.tokenInCenter) centre += `<span class="ctok ${ui.sel && ui.sel.src === 'c' ? 'sel' : ''}" role="img" aria-label="Jeton premier joueur, pour qui prend au centre en premier">${tile(Engine.TOKEN)}</span>`;
+  // One button per colour: a player always takes every tile of that colour, and it gives a thumb-sized target.
+  centre += [0, 1, 2, 3, 4].map((k) => {
+    const n = d.center.filter((x) => x === k).length;
+    if (!n) return '';
     const sel = ui.sel && ui.sel.src === 'c' && ui.sel.color === k;
     const dim = ui.sel && ui.sel.src === 'c' && !sel;
-    return `<button class="pick ${sel ? 'sel' : ''} ${dim ? 'dim' : ''}" data-act="pick" data-src="c" data-k="${k}" ${active ? '' : 'disabled'} aria-label="${ADJ[k][0]} du centre">${tile(k)}</button>`;
+    return `<button class="cgrp ${sel ? 'sel' : ''} ${dim ? 'dim' : ''}" data-act="pick" data-src="c" data-k="${k}" ${active ? '' : 'disabled'} aria-pressed="${!!sel}" aria-label="Centre : ${tiles(n, k)}">${tile(k)}<b class="num">${n}</b></button>`;
   }).join('');
   if (!d.center.length) centre += '<span class="empty">Centre vide</span>';
-  return `<div class="fabs">${fabs}</div><div class="centre" aria-label="Centre">${centre}</div>`;
+  return `<div class="fabs">${fabs}</div><div class="centre" role="group" aria-label="Centre">${centre}</div>`;
 }
 
+// Always present, so nothing below moves when a turn ends.
 function lastStripHTML(d, my) {
   const L = d.last;
-  if (!L || L.round !== d.round || d.status !== 'play' || L.seat === my) return '';
+  if (d.status !== 'play') return `<div class="last idle"><span>Fin de la manche ${d.round}</span></div>`;
+  if (!L || L.round !== d.round) return `<div class="last idle"><span>Manche ${d.round} : ${d.turn === my ? 'tu commences' : esc(nm(d.turn)) + ' commence'}</span></div>`;
   const src = L.src === 'c' ? 'du centre' : `de F${+L.src.slice(1) + 1}`;
   const dest = L.line >= 0 ? `ligne ${L.line + 1}` : 'plancher';
   const extra = (L.over && L.line >= 0 ? ` (+${L.over} plancher)` : '') + (L.tookToken ? ', jeton 1er' : '');
-  return `<button class="last" data-act="opp">${tile(L.color)}<span><b>${esc(nm(L.seat))}</b> : ${tiles(L.count, L.color)} ${src} → ${dest}${extra}</span></button>`;
+  const txt = `${tile(L.color)}<span><b>${L.seat === my ? 'Toi' : esc(nm(L.seat))}</b> : ${tiles(L.count, L.color)} ${src} → ${dest}${extra}</span>`;
+  return L.seat === my ? `<div class="last idle">${txt}</div>` : `<button class="last" data-act="opp">${txt}</button>`;
 }
 
 function actionHTML(d, s) {
@@ -461,7 +522,7 @@ function actionHTML(d, s) {
   const offline = conn ? '' : '<p class="msg warn">Hors ligne : reconnexion en cours…</p>';
   if (d.status === 'play') {
     if (d.turn !== s) return `${offline}<p class="msg muted">Au tour de ${esc(opp)}.</p>`;
-    if (!ui.sel) return `${offline}<p class="msg"><b>À toi.</b> Touche une fabrique ou une tuile du centre.</p>`;
+    if (!ui.sel) return `${offline}<p class="msg"><b class="you">À toi</b> Touche une fabrique ou une couleur du centre.</p>`;
     const n = Engine.countIn(d, ui.sel.src, ui.sel.color);
     if (!ui.staged) return `${offline}<p class="msg">${tiles(n, ui.sel.color)} : touche une ligne ou le plancher.</p><div class="row"><button class="btn" data-act="cancel">Annuler</button></div>`;
     const line = ui.staged.line;
@@ -487,7 +548,7 @@ function zoomOV(d, active) {
     return `<button class="pick ${sel ? 'sel' : ''}" data-act="pick" data-src="f${i}" data-k="${k}" ${active ? '' : 'disabled'} aria-label="${ADJ[k][0]}">${tile(k)}</button>`;
   };
   const counts = [...new Set(f)].map((k) => tiles(f.filter((x) => x === k).length, k)).join(' · ');
-  return `<div class="ov zoom" data-act="closeOv"><div class="zcap"><b>Fabrique ${i + 1}</b><span>${active ? 'Touche une couleur pour la prendre' : 'Ce n’est pas ton tour'}</span><span class="small">${counts}</span><span class="zclose">Touche en dehors pour fermer</span></div>
+  return `<div class="ov zoom" data-k="zoom" data-act="closeOv" role="dialog" aria-modal="true" aria-label="Fabrique ${i + 1}" tabindex="-1"><div class="zcap"><b>Fabrique ${i + 1}</b><span>${active ? 'Touche une couleur pour la prendre' : 'Ce n’est pas ton tour'}</span><span class="small">${counts}</span><span class="zclose">Touche en dehors pour fermer</span></div>
   <div class="zfab" data-act="noop">${f.map(pick).join('')}</div></div>`;
 }
 
@@ -495,21 +556,26 @@ function oppOV(d, my) {
   const o = 1 - my;
   const L = d.last;
   const just = L && L.round === d.round && L.seat === o ? L.line : null;
-  return `<div class="ov" data-act="closeOv"><div class="ovp plateau oppv" data-act="noop">
-    <div class="gh"><span class="whoami sm">${em(o)}<b>${esc(nm(o))}</b></span><span class="num"><b>${d.boards[o].score}</b> pts</span><button class="iconbtn" data-act="closeOv" aria-label="Fermer">×</button></div>
+  return dlg('opp', `Plateau de ${esc(nm(o))}`, 'plateau oppv', `
+    <div class="gh"><span class="whoami sm">${em(o)}<b>${esc(nm(o))}</b></span><span class="num"><b>${d.boards[o].score}</b> pts</span>${CLOSE_BTN}</div>
     ${boardHTML(d.boards[o], { mode: d.mode, just, size: 'opp' })}
-    ${just != null ? '<p class="small muted">Encadré jaune : son dernier coup.</p>' : ''}</div></div>`;
+    ${just != null ? '<p class="small">Encadré orange : son dernier coup.</p>' : ''}`);
 }
 
-function menuOV(d) {
-  const abandon = ui.confirmAbandon
-    ? `<p class="small">La partie sera close sans vainqueur. Confirmer ?</p><div class="row"><button class="btn" data-act="abandonNo">Non</button><button class="btn danger" data-act="abandonYes">Abandonner</button></div>`
-    : '<button class="btn danger" data-act="abandon">Abandonner la partie</button>';
-  return `<div class="ov" data-act="closeOv"><div class="ovp menu" data-act="noop">
-    <div class="card-h"><h2>Salon <span class="mono">${roomCode}</span></h2><button class="iconbtn" data-act="closeOv" aria-label="Fermer">×</button></div>
-    ${howHTML()}
-    <div class="row"><button class="btn" data-act="home">Accueil</button>${''}</div>
-    ${abandon}</div></div>`;
+// Shared by both games.
+function menuOV() {
+  const ck = isCk();
+  const row = (a, t, sub, cls = '', icon = ICON.next) => `<button class="mrow ${cls}" data-act="${a}"><span><b>${t}</b><span>${sub}</span></span>${icon}</button>`;
+  const body = ui.confirmAbandon
+    ? `<p>La partie s’arrête pour vous deux, sans vainqueur. Tu confirmes ?</p><div class="row"><button class="btn" data-act="abandonNo">Continuer la partie</button><button class="btn danger solid" data-act="abandonYes">Abandonner</button></div>`
+    : `${row('rules', 'Règles et commandes', 'Comment jouer un tour')}
+      ${row('home', 'Quitter l’écran de jeu', 'La partie est gardée, tu la reprends quand tu veux')}
+      ${ck ? `<button class="mrow" data-act="signs" role="switch" aria-checked="${!!ui.signs}"><span><b>Signes sur les énergies</b><span>Un symbole par couleur, pour mieux les distinguer</span></span><span class="sw" aria-hidden="true"></span></button>` : ''}
+      ${row('abandon', 'Abandonner la partie', 'Fin immédiate pour vous deux', 'danger')}`;
+  return dlg('menu', 'Menu de la partie', 'menu', `<div class="card-h"><h2>${ui.confirmAbandon ? 'Abandonner ?' : 'Menu'}</h2><span class="small muted">Salon <span class="mono">${roomCode}</span></span>${CLOSE_BTN}</div>${body}`);
+}
+function rulesOV() {
+  return dlg('rules', 'Règles et commandes', 'menu rules', `<div class="card-h"><button class="iconbtn" data-act="back" aria-label="Retour au menu">${ICON.back}</button><h2>Règles et commandes</h2>${CLOSE_BTN}</div>${isCk() ? ChakraUI.howHTML() : howHTML()}`);
 }
 
 function summaryOV(d, my) {
@@ -517,13 +583,13 @@ function summaryOV(d, my) {
   const o = 1 - my;
   const col = (s) => ({ wall: rs.seats[s].gains.reduce((a, v) => a + (v || 0), 0), pen: rs.seats[s].penalty, end: rs.seats[s].end });
   const a = col(my), b = col(o);
-  return `<div class="ov" data-act="closeSummary"><div class="ovp" data-act="noop">
-    <div class="card-h"><h2>Fin de la manche ${rs.round}</h2><button class="iconbtn" data-act="closeSummary" aria-label="Fermer">×</button></div>
+  return dlg('summary', `Fin de la manche ${rs.round}`, '', `
+    <h2>Fin de la manche ${rs.round}</h2>
     <table class="sum"><thead><tr><th></th><th>${esc(nm(my))}</th><th>${esc(nm(o))}</th></tr></thead><tbody>
     <tr><td>Tuiles posées</td><td>+${a.wall}</td><td>+${b.wall}</td></tr>
     <tr><td>Plancher</td><td>−${a.pen}</td><td>−${b.pen}</td></tr>
     <tr><td>Score</td><td>${a.end}</td><td>${b.end}</td></tr></tbody></table>
-    <button class="btn primary" data-act="closeSummary">Manche ${d.round}</button></div></div>`;
+    <button class="btn primary" data-act="closeSummary">Commencer la manche ${d.round}</button>`, 'closeSummary');
 }
 
 function stageHTML() {
@@ -533,20 +599,19 @@ function stageHTML() {
   const o = 1 - s;
   const active = conn && !ui.pending;
   const turn = d.status === 'play' ? d.turn : -1;
-  const pill = (x) => `<div class="pill ${turn === x ? 'turn' : ''}">${em(x)}<span class="pn">${esc(nm(x))}</span><b class="num">${d.boards[x].score}</b></div>`;
+  const pill = (x) => pillHTML(x, { turn: turn === x, score: d.boards[x].score, unit: `${d.boards[x].score} points`, act: 'opp' });
   const src = d.status === 'play'
     ? sourcesHTML(d, active && d.turn === s)
     : `<div class="decohelp"><h2>Décoration du mur</h2><p class="small">Mur gris : pour chaque ligne complète, de haut en bas, touche la case où poser la tuile. Une couleur ne peut apparaître qu’une fois par ligne et par colonne.</p></div>`;
   let ov = '';
   if (ui.zoom != null && d.status === 'play' && d.factories[ui.zoom] && d.factories[ui.zoom].length) ov = zoomOV(d, active && d.turn === s);
   else if (ui.ov === 'opp') ov = oppOV(d, s);
-  else if (ui.ov === 'menu') ov = menuOV(d);
+  else if (ui.ov === 'menu') ov = menuOV();
+  else if (ui.ov === 'rules') ov = rulesOV();
   else if (ui.ov === 'summary' && d.roundSummary) ov = summaryOV(d, s);
-  return `<div class="g-left">${myBoardHTML(d, s, active)}</div>
+  return `<h1 class="sr">Partie de ${GAMES.azul.name}</h1><div class="g-left">${myBoardHTML(d, s, active)}</div>
   <div class="g-right">
-    <div class="g-top">${pill(s)}<button class="pill-btn" data-act="opp" aria-label="Voir le plateau de ${esc(nm(o))}">${pill(o)}</button>
-      <button class="iconbtn" data-act="opp" aria-label="Voir le plateau de ${esc(nm(o))}">${OPP_ICON}</button>
-      <button class="iconbtn" data-act="menu" aria-label="Menu">⋯</button></div>
+    <div class="g-top">${pill(s)}${pill(o)}${MENU_BTN}</div>
     ${lastStripHTML(d, s)}
     <div class="g-src">${src}</div>
     <div class="g-act">${actionHTML(d, s)}</div>
@@ -566,42 +631,122 @@ function screen() {
   return 'game';
 }
 
-function render() {
-  const ae = document.activeElement;
-  const focusId = ae && ae.id && ae.tagName === 'INPUT' ? ae.id : null;
-  const caret = focusId ? [ae.selectionStart, ae.selectionEnd] : null;
-  draw();
-  if (focusId) {
-    const el = $(focusId);
-    if (el && el !== ae) { el.focus(); try { el.setSelectionRange(caret[0], caret[1]); } catch (e) { /* not a text field */ } }
+// Replaces an area's content only when it changed, and keeps focus, caret and scroll across the swap.
+const domKey = (el) => (el && el.dataset && el.dataset.act ? JSON.stringify({ ...el.dataset }) : null);
+function setHTML(host, html) {
+  if (host.__html === html) return;
+  const ae = host.contains(document.activeElement) ? document.activeElement : null;
+  const id = ae && ae.id, key = domKey(ae);
+  const caret = ae && ae.tagName === 'INPUT' ? [ae.selectionStart, ae.selectionEnd] : null;
+  const kind = (h) => { const o = h.querySelector('.ov'); return o ? o.dataset.k : null; };
+  const before = kind(host);
+  const scrolls = ['.g-src', '.ovp'].map((q) => { const e = host.querySelector(q); return [q, e ? e.scrollTop : 0]; });
+  host.innerHTML = html;
+  host.__html = html;
+  const after = kind(host);
+  const ov = host.querySelector('.ov');
+  if (ov && after === before) ov.classList.add('still');
+  scrolls.forEach(([q, y]) => { const e = y && (q !== '.ovp' || after === before) && host.querySelector(q); if (e) e.scrollTop = y; });
+  // An open overlay owns the screen: everything behind it is out of reach for taps, Tab and screen readers.
+  if (ov) [...ov.parentNode.children].forEach((e) => { if (e !== ov) e.inert = true; });
+  const find = (k) => k && [...host.querySelectorAll('[data-act]')].find((e) => domKey(e) === k && !e.disabled && !e.closest('[inert]'));
+  let to = id ? $(id) : find(key);
+  if (after && after !== before) { if (!before) ui.opener = key; to = ov.matches('[role=dialog]') ? ov : ov.querySelector('[role=dialog]'); }
+  else if (before && !after) { to = find(ui.opener) || null; ui.opener = null; }
+  if (to) {
+    to.focus({ preventScroll: true });
+    if (caret && to.tagName === 'INPUT') { try { to.setSelectionRange(caret[0], caret[1]); } catch (e) { /* not a text field */ } }
   }
 }
 
-function draw() {
+function render() {
   const sc = screen();
   const page = $('page'), stage = $('stage');
   const inGame = sc === 'game';
   document.body.classList.toggle('in-game', inGame);
+  page.hidden = inGame;
+  stage.hidden = !inGame;
+  const host = inGame ? stage : document.body;
+  if ($('toast').parentNode !== host) host.appendChild($('toast'));
   if (inGame) {
-    page.hidden = true;
-    if (page.firstChild) page.innerHTML = '';
-    stage.hidden = false;
+    setHTML(page, '');
     stage.classList.toggle('ck', isCk());
-    $('stage-in').innerHTML = stageHTML();
-    if ($('toast').parentNode !== stage) stage.appendChild($('toast'));
+    setHTML($('stage-in'), stageHTML());
     layoutStage();
-    return;
+    if (ui.lastScreen !== 'game') rotateHint();
+  } else {
+    setHTML($('stage-in'), '');
+    const html = {
+      setup: setupHTML, profile: profileHTML, chooser: chooserHTML, lobby: lobbyHTML, waiting: waitingHTML, result: resultHTML, full: fullHTML,
+      loading: () => `${barHTML(`Salon ${roomCode}`, { back: 'Retour' })}<p class="muted pad" role="status">Connexion au salon…</p><p class="small late">La connexion est lente. Tu peux attendre ici, ou revenir en arrière : la partie est gardée.</p>`,
+    }[sc]();
+    setHTML(page, `<main class="wrap">${html}</main>`);
+    if (ui.lastScreen && ui.lastScreen !== sc) {
+      window.scrollTo(0, 0);
+      const h = page.querySelector('h1');
+      if (h) h.focus({ preventScroll: true });
+    }
   }
-  stage.hidden = true;
-  $('stage-in').innerHTML = '';
-  if ($('toast').parentNode !== document.body) document.body.appendChild($('toast'));
-  page.hidden = false;
-  const html = {
-    setup: setupHTML, profile: profileHTML, chooser: chooserHTML, lobby: lobbyHTML, waiting: waitingHTML, result: resultHTML, full: fullHTML,
-    loading: () => '<p class="muted pad">Connexion au salon…</p>',
-  }[sc]();
-  page.innerHTML = `<main class="wrap">${html}</main>`;
+  ui.lastScreen = sc;
+  syncHistory();
 }
+
+// When rotation is locked the stage is drawn sideways: say so, the first few times.
+function rotateHint() {
+  if (window.innerHeight <= window.innerWidth) return;
+  const n = LS.get('faience:rothint', 0);
+  if (n >= 3) return;
+  LS.set('faience:rothint', n + 1);
+  toast('Tourne ton téléphone vers la gauche.');
+}
+
+/* ---------- Back button ---------- */
+// The browser history mirrors what is open, so the phone's back button or gesture closes the last thing
+// opened (overlay, selection, game, lobby) instead of leaving the app.
+let histDepth = 0, histWait = null;
+function navStack() {
+  const st = [];
+  if (ui.gameSel) st.push('lobby');
+  if (backend && ui.profileScreen && me()) st.push('profile');
+  if (roomCode) {
+    st.push('room');
+    if (screen() === 'game') {
+      const ck = isCk();
+      if (ck ? ChakraUI.busy() : ui.sel) st.push('sel');
+      if (ui.ov || ui.zoom != null || (ck && ChakraUI.overlay())) st.push('ov');
+      if (ui.ov === 'rules') st.push('rules');
+    }
+  }
+  return st;
+}
+// Closes the last thing opened. Changes state only; the caller renders.
+function stepBack() {
+  const top = navStack().pop();
+  if (top === 'rules') ui.ov = 'menu';
+  else if (top === 'ov') { if (ui.ov === 'summary') summarySeen(); ui.ov = null; ui.zoom = null; ui.confirmAbandon = false; ChakraUI.closeOverlays(); }
+  else if (top === 'sel') { ui.sel = null; ui.staged = null; ChakraUI.cancel(); }
+  else if (top === 'room') closeRoom();
+  else if (top === 'profile') { ui.profileScreen = false; ui.confirmDel = null; }
+  else if (top === 'lobby') ui.gameSel = null;
+}
+function syncHistory() {
+  if (histWait) return;
+  const d = navStack().length;
+  try {
+    while (histDepth < d) history.pushState({ d: ++histDepth }, '');
+    if (histDepth > d) {
+      // go() is asynchronous: nothing else touches the history until its popstate arrives.
+      histWait = setTimeout(() => { histWait = null; histDepth = (history.state && history.state.d) || 0; syncHistory(); }, 500);
+      history.go(d - histDepth);
+    }
+  } catch (e) { /* history unavailable */ }
+}
+window.addEventListener('popstate', (e) => {
+  histDepth = (e.state && e.state.d) || 0;
+  if (histWait) { clearTimeout(histWait); histWait = null; syncHistory(); return; }
+  for (let i = 0; i < 8 && navStack().length > histDepth; i++) stepBack();
+  render();
+});
 
 // The game is laid out in landscape. When the browser stays in portrait (rotation lock), the stage is
 // rotated 90° so the player simply turns the phone to the left.
@@ -620,6 +765,7 @@ function layoutStage() {
   const AH = SH - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
   st.style.setProperty('--AW', AW + 'px');
   st.style.setProperty('--AH', AH + 'px');
+  st.classList.toggle('short', AH < 330);
 }
 let layoutTimer = null;
 function relayout() { layoutStage(); clearTimeout(layoutTimer); layoutTimer = setTimeout(layoutStage, 250); }
@@ -633,17 +779,21 @@ function openRoom(code) {
   room = undefined;
   game = null;
   rememberRoom(code);
+  SS.set('faience:open', { code, gameSel: ui.gameSel });
   resetSel();
   unwatch = backend.watch(code, onRoom, () => toast('Connexion au salon perdue. Recharge la page.'));
   render();
 }
 function closeRoom() {
   if (unwatch) unwatch();
+  if (roomCode) { SS.del('faience:open'); delete ui.roomInfo[roomCode]; }
   unwatch = null; roomCode = null; room = undefined; game = null;
+  ChakraUI.closeOverlays(); ChakraUI.reset();
+  resetSel();
   ui.ov = null; ui.zoom = null; ui.rematchMode = null; ui.confirmAbandon = false; ui.myTurnPrev = false;
   document.title = BASE_TITLE;
 }
-function goHome() { if (roomCode && game) ui.gameSel = roomType(room, game); closeRoom(); ui.roomInfo = {}; render(); window.scrollTo(0, 0); }
+function goHome() { closeRoom(); render(); refreshRooms(); }
 
 function onRoom(r) {
   if (!r) {
@@ -658,7 +808,7 @@ function onRoom(r) {
   try { game = JSON.parse(r.game); } catch (e) { game = null; }
   if (!game) { render(); return; }
   const key = roomCode + ':' + game.gameNo + ':' + game.seq;
-  if (key !== ui.seqKey) { ui.seqKey = key; ui.sel = null; ui.staged = null; ui.zoom = null; ui.confirmAbandon = false; if (ui.ov === 'menu') ui.ov = null; ChakraUI.reset(); ChakraUI.autoOverlay(); }
+  if (key !== ui.seqKey) { ui.seqKey = key; ui.sel = null; ui.staged = null; ui.zoom = null; ui.confirmAbandon = false; ChakraUI.reset(); ChakraUI.autoOverlay(); }
   const s = mySeat();
   const rs = game.roundSummary;
   const sumKey = `faience:sum:${roomCode}:${game.gameNo}:${rs && rs.round}`;
@@ -689,7 +839,8 @@ function isMineIn(g, s, type) {
 function notifyTurn() {
   const s = mySeat();
   const mine = !!players()[1] && isMineIn(game, s, roomType(room, game));
-  if (mine && !ui.myTurnPrev) { try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) { /* unsupported */ } }
+  if (mine && !ui.myTurnPrev) { $('live').textContent = 'À toi de jouer.'; try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) { /* unsupported */ } }
+  if (!mine) $('live').textContent = '';
   ui.myTurnPrev = mine;
   document.title = mine ? '● À toi · ' + BASE_TITLE : BASE_TITLE;
 }
@@ -760,7 +911,7 @@ async function createRoom() {
 
 async function joinRoom(raw) {
   const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (code.length !== 5 || ![...code].every((c) => ALPHA.includes(c))) { toast('Le code fait 5 caractères, sans I, O, 0 ni 1.'); return; }
+  if (code.length !== 5 || ![...code].every((c) => ALPHA.includes(c))) { fieldErr('jcode', 'Le code fait 5 lettres ou chiffres, sans I, O, 0 ni 1. Vérifie-le auprès de ton adversaire.'); return; }
   const p = me();
   let err = null, res = null;
   ui.pending = true;
@@ -778,9 +929,9 @@ async function joinRoom(raw) {
     });
   } catch (e) { err = netErr(e); }
   ui.pending = false;
-  if (err) { toast(err); render(); return; }
-  if (!res || !res.room) { toast(`Aucun salon ${code}. Vérifie le code.`); render(); return; }
-  ui.joinCode = '';
+  if (err) { ui.joinCode = code; fieldErr('jcode', err); return; }
+  if (!res || !res.room) { ui.joinCode = code; fieldErr('jcode', `Aucun salon ${code}. Vérifie le code, ou demande à ton adversaire s’il est toujours ouvert.`); return; }
+  ui.joinCode = ''; ui.err = null;
   openRoom(code);
 }
 
@@ -794,8 +945,20 @@ function commitMove() {
   });
 }
 
+function summarySeen() {
+  const rs = game && game.roundSummary;
+  if (rs) SS.set(`faience:sum:${roomCode}:${game.gameNo}:${rs.round}`, true);
+}
+ui.signs = LS.get('faience:signs', false);
+function applySigns() { document.body.classList.toggle('signs', !!ui.signs); }
+applySigns();
+
 const act = {
   noop() {},
+  back() { stepBack(); render(); },
+  undo() { const f = ui.undo; ui.undo = null; $('toast').hidden = true; if (f) f(); },
+  rules() { ui.ov = 'rules'; render(); },
+  signs() { ui.signs = !ui.signs; LS.set('faience:signs', ui.signs); applySigns(); render(); },
   useLocal() {
     SS.set('faience:local', true);
     backend = Backends.local();
@@ -807,8 +970,8 @@ const act = {
   setPk(el) { ui.pk = +el.dataset.v; render(); },
   createProfile() {
     const name = ui.pname.trim().replace(/\s+/g, ' ').slice(0, 18);
-    if (!name) { toast('Donne un nom au profil.'); if ($('pname')) $('pname').focus(); return; }
-    if (profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) { toast('Un profil porte déjà ce nom sur ce téléphone.'); return; }
+    if (!name) { fieldErr('pname', 'Donne un nom au profil.'); return; }
+    if (profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) { fieldErr('pname', 'Un profil porte déjà ce nom sur ce téléphone.'); return; }
     const p = { id: 'p_' + rand(14, 'abcdefghijklmnopqrstuvwxyz0123456789'), name, k: ui.pk ?? 0, createdAt: Date.now() };
     profiles = [...profiles, p];
     LS.set('faience:profiles', profiles);
@@ -818,9 +981,8 @@ const act = {
     window.scrollTo(0, 0);
     afterProfile();
   },
-  useProfile(el) { setMe(el.dataset.v); ui.profileScreen = false; ui.roomInfo = {}; ui.confirmDel = null; closeRoom(); render(); window.scrollTo(0, 0); afterProfile(); },
-  profile() { closeRoom(); ui.profileScreen = true; ui.confirmDel = null; render(); window.scrollTo(0, 0); },
-  profileClose() { ui.profileScreen = false; ui.confirmDel = null; render(); },
+  useProfile(el) { setMe(el.dataset.v); ui.profileScreen = false; ui.roomInfo = {}; ui.confirmDel = null; closeRoom(); render(); afterProfile(); },
+  profile() { closeRoom(); ui.profileScreen = true; ui.confirmDel = null; ui.err = null; render(); },
   delAsk(el) { ui.confirmDel = el.dataset.v; render(); },
   delNo() { ui.confirmDel = null; render(); },
   delYes(el) {
@@ -833,15 +995,24 @@ const act = {
     ui.confirmDel = null;
     render();
   },
-  set(el) { ui[el.dataset.key] = el.dataset.v; render(); },
+  set(el) {
+    ui[el.dataset.key] = el.dataset.v;
+    LS.set('faience:prefs', { newMode: ui.newMode, newStart: ui.newStart });
+    render();
+  },
   createRoom() { if (!ui.pending) createRoom(); },
   join() { if (!ui.pending) joinRoom(ui.joinCode); },
-  resume(el) { openRoom(el.dataset.v); window.scrollTo(0, 0); },
-  forget(el) { forgetRoom(el.dataset.v); render(); },
+  resume(el) { openRoom(el.dataset.v); },
+  forget(el) {
+    const code = el.dataset.v, before = myRooms(), info = ui.roomInfo[code];
+    forgetRoom(code);
+    render();
+    toast(`Salon ${code} retiré de la liste.`, { label: 'Annuler', run: () => { LS.set(roomsKey(), before); ui.roomInfo[code] = info; render(); } });
+  },
   home() { goHome(); },
   async share() {
     const url = location.origin + location.pathname + '#' + roomCode;
-    const text = `Rejoins ma partie de Faïence : code ${roomCode}`;
+    const text = `Rejoins ma partie de ${GAMES[roomType(room, game)].name} : code ${roomCode}`;
     if (navigator.share) {
       try { await navigator.share({ title: BASE_TITLE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }
@@ -882,14 +1053,9 @@ const act = {
   },
   opp() { ui.ov = 'opp'; ui.zoom = null; render(); },
   menu() { ui.ov = 'menu'; ui.zoom = null; ui.confirmAbandon = false; render(); },
-  closeOv() { ui.ov = null; ui.zoom = null; ChakraUI.closeOverlays(); render(); },
-  pickGame(el) { ui.gameSel = el.dataset.v; render(); window.scrollTo(0, 0); },
-  chooser() { ui.gameSel = null; render(); window.scrollTo(0, 0); },
-  closeSummary() {
-    const rs = game && game.roundSummary;
-    if (rs) SS.set(`faience:sum:${roomCode}:${game.gameNo}:${rs.round}`, true);
-    ui.ov = null; render();
-  },
+  closeOv() { ui.ov = null; ui.zoom = null; ui.confirmAbandon = false; ChakraUI.closeOverlays(); render(); },
+  pickGame(el) { ui.gameSel = el.dataset.v; ui.err = null; render(); },
+  closeSummary() { summarySeen(); ui.ov = null; render(); },
   abandon() { ui.confirmAbandon = true; render(); },
   abandonNo() { ui.confirmAbandon = false; render(); },
   abandonYes() {
@@ -921,7 +1087,7 @@ const act = {
 Object.assign(act, ChakraUI.actions);
 
 async function copy(text, done) {
-  try { await navigator.clipboard.writeText(text); toast(done); } catch (e) { toast(text); }
+  try { await navigator.clipboard.writeText(text); toast(done); } catch (e) { toast('Copie impossible ici. À recopier : ' + text); }
 }
 
 document.addEventListener('click', (e) => {
@@ -933,35 +1099,48 @@ document.addEventListener('click', (e) => {
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (!t) return;
-  if (t.id === 'pname') ui.pname = t.value;
+  if (ui.err && ui.err.id === t.id && t.id !== 'jcode') ui.err = null;
+  if (t.id === 'pname') { ui.pname = t.value; if (t.hasAttribute('aria-invalid')) render(); }
   if (t.id === 'jcode') {
-    const v = t.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+    // A pasted invitation link (or the whole shared message) works too.
+    const link = /#([A-Za-z0-9]{5})\b/.exec(t.value);
+    const v = (link ? link[1] : t.value).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
     if (v !== t.value) t.value = v;
     ui.joinCode = v;
+    if (ui.err && ui.err.id === 'jcode') { ui.err = null; render(); }
   }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (ui.zoom != null || ui.ov)) { ui.zoom = null; ui.ov = null; render(); }
+  if (e.key === 'Escape' && ['ov', 'rules', 'sel'].includes(navStack().pop())) { stepBack(); render(); }
   if (e.key === 'Enter' && e.target && e.target.id === 'pname') { e.preventDefault(); act.createProfile(); }
   if (e.key === 'Enter' && e.target && e.target.id === 'jcode') { e.preventDefault(); act.join(); }
 });
 
+document.addEventListener('toggle', (e) => { const k = e.target.dataset && e.target.dataset.fold; if (k) ui.fold[k] = e.target.open; }, true);
+
 /* ---------- Boot ---------- */
+histDepth = (history.state && history.state.d) || 0;
 const hashCode = (() => {
   const m = /^#([A-Za-z0-9]{5})$/.exec(location.hash || '');
   return m ? m[1].toUpperCase() : null;
 })();
 if (hashCode) {
   ui.joinCode = hashCode;
-  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
+  try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) { /* ignore */ }
 }
 function afterProfile() {
   if (ui.joinCode && hashCode && ui.joinCode === hashCode && backend) { const c = ui.joinCode; ui.joinCode = ''; joinRoom(c); }
 }
+// After a reload, or when the phone dropped the tab in the background, go straight back to the open game.
 function boot2() {
+  const open = SS.get('faience:open', null);
+  if (open && me() && !hashCode) { ui.gameSel = open.gameSel || null; openRoom(open.code); return; }
   render();
   if (me()) afterProfile();
 }
+window.addEventListener('hashchange', () => { if (/^#[A-Za-z0-9]{5}$/.test(location.hash)) location.reload(); });
+document.addEventListener('visibilitychange', refreshRooms);
+setInterval(refreshRooms, 20000);
 if (backend) backend.onConn((c) => { const was = conn; conn = c; if (was !== c) render(); });
-window.addEventListener('pageshow', () => { if (!roomCode) { ui.roomInfo = {}; render(); } });
+window.addEventListener('pageshow', (e) => { if (e.persisted) refreshRooms(); });
 boot2();

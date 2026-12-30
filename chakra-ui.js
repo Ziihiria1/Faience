@@ -19,7 +19,7 @@ const ChakraUI = (() => {
     'Remettre une énergie apaisée dans la boîte, et prendre l’énergie de ton choix dans le sac pour une bulle de Bhagya.',
   ];
   const where = (p) => (p === C.BUB ? 'les bulles' : p === C.TERRE ? 'la Terre' : `le chakra ${NAMES[p]}`);
-  const fresh = () => ({ mode: null, cells: [], target: null, action: null, moves: [], pick: null, swapColor: null, medColor: null, exSel: null, ov: null, confirmAbandon: false });
+  const fresh = () => ({ mode: null, cells: [], target: null, action: null, moves: [], pick: null, swapColor: null, medColor: null, exSel: null, why: null, ov: null });
   let ck = fresh();
   const reset = () => { const ov = ck.ov; ck = fresh(); if (ov === 'opp') ck.ov = ov; };
 
@@ -78,60 +78,80 @@ const ChakraUI = (() => {
       const notchTok = b.notch[i] || (o.notchPreview === i);
       const medHas = b.med.includes(i);
       const val = medHas && o.known ? `<span class="pv">${game.karma[i]}</span>` : '';
-      const med = medHas ? `<span class="medtok c${i}" title="Jeton Méditation ${NAMES[i]}">${val || '<span class="eye">◉</span>'}</span>` : '<span class="medtok none"></span>';
+      const med = medHas ? `<span class="medtok c${i}" title="Jeton Méditation ${NAMES[i]}">${val || `<span class="eye">${ICON.eye}</span>`}</span>` : '<span class="medtok none"></span>';
       h += rowTag(String(i), `<span class="notch">${notchTok ? `<span class="insp ${o.notchPreview === i ? 'ghost' : ''}" title="Jeton Inspiration"></span>` : ''}</span>
         <span class="ring c${i} ${harm ? 'harm' : ''}" title="${SANSKRIT[i]} · ${MEANING[i]}">${slots(b.chakras[i], 3, i)}</span>${med}`, `ch c${i} ${o.just === i ? 'just' : ''}`, `le chakra ${NAMES[i]}`);
     }
     const tn = b.terre;
-    h += `<div class="ckrow terre"><span class="rlabel">Terre</span><span class="terre-g">${tn ? gem(7, 'sm') : ''}<b class="num">${tn}</b> apaisée${tn > 1 ? 's' : ''}</span></div>`;
+    h += `<div class="ckrow terre"><span class="rlabel">Terre</span><span class="terre-g" role="img" aria-label="${tn} énergie${tn > 1 ? 's' : ''} apaisée${tn > 1 ? 's' : ''}">${gem(7, 'sm')}<b class="num">× ${tn}</b></span></div>`;
     return `<div class="ckboard">${h}</div>`;
   }
 
-  function actionsHTML(b, s, interactive) {
+  // mine: the player's own actions. Unavailable ones stay tappable and explain themselves in the dock.
+  function actionsHTML(b, s, interactive, mine) {
     const left = C.inspLeft(b);
     let dots = '';
     for (let i = 0; i < C.MAX_INSP; i++) dots += `<span class="insp ${i < left ? '' : 'used'}"></span>`;
     const tiles = C.ACTIONS.map((A, a) => {
       const covered = b.actions[a];
-      const err = interactive && !covered ? C.actionError(game, s, a) : null;
-      const can = interactive && !covered && !err;
-      const sel = ck.mode === 'act' && ck.action === a;
+      const can = interactive && !covered && !C.actionError(game, s, a);
+      const sel = (ck.mode === 'act' && ck.action === a) || (mine && ck.why === a);
       const inner = `<span class="al">${ACT_LABEL[a]}</span>${covered ? '<span class="insp on"></span>' : ''}`;
-      return can
-        ? `<button class="atile ${sel ? 'sel' : ''}" data-act="ckAction" data-a="${a}" aria-label="${ACT_DESC[a]}">${inner}</button>`
-        : `<div class="atile ${covered ? 'covered' : 'off'}" title="${covered ? 'Déjà utilisée : médite pour libérer' : esc(err || ACT_DESC[a])}">${inner}</div>`;
+      const cls = `atile ${covered ? 'covered' : can || !mine ? '' : 'off'} ${sel ? 'sel' : ''}`;
+      if (!mine) return `<div class="${cls}" role="img" aria-label="${ACT_DESC[a]}${covered ? ' Déjà utilisée.' : ''}">${inner}</div>`;
+      return `<button class="${cls}" data-act="${can ? 'ckAction' : 'ckWhy'}" data-a="${a}" aria-pressed="${sel}" aria-label="${ACT_DESC[a]}${can ? '' : ' Indisponible.'}">${inner}</button>`;
     }).join('');
-    return `<div class="ckacts"><div class="insprow" title="Jetons Inspiration disponibles">${dots}<span class="num">${left}</span></div><div class="agrid">${tiles}</div></div>`;
+    return `<div class="ckacts"><div class="insprow" role="img" aria-label="${left} jeton${left > 1 ? 's' : ''} Inspiration sur ${C.MAX_INSP}"><span class="zt">Canaliser</span><span class="dots">${dots}</span></div><div class="agrid">${tiles}</div></div>`;
   }
 
+  // Colour choices take the place of the Maya: big targets, and the dock below keeps its height.
+  function pickerHTML(d, s) {
+    if (ck.mode === 'med') {
+      const med = d.boards[s].med;
+      return `<div class="picker">${[0, 1, 2, 3, 4, 5, 6].map((c) => (med.includes(c)
+        ? `<div class="pk known"><span class="kt c${c}">${d.karma[c]}</span><span>${NAMES[c]}</span></div>`
+        : `<button class="pk ${ck.medColor === c ? 'sel' : ''}" data-act="ckMedColor" data-c="${c}" aria-pressed="${ck.medColor === c}"><span class="kt c${c}">?</span><span>${NAMES[c]}</span></button>`)).join('')}</div>`;
+    }
+    return `<div class="picker">${[0, 1, 2, 3, 4, 5, 6].map((c) => `<button class="pk ${ck.swapColor === c ? 'sel' : ''}" data-act="ckSwapColor" data-c="${c}" aria-pressed="${ck.swapColor === c}" ${d.bag[c] > 0 ? '' : 'disabled'}>${gem(c)}<span>${NAMES[c]}</span></button>`).join('')}</div>`;
+  }
+  function whyHTML(d, s) {
+    const a = ck.why, b = d.boards[s];
+    const err = b.actions[a] ? 'Déjà utilisée : médite pour récupérer son jeton.' : d.turn === s ? C.actionError(d, s, a) : null;
+    return `<section class="lotus"><div class="lhead"><span class="zt">Canaliser</span></div><div class="explain" role="status"><b>${ACT_LABEL[a]}</b><p>${ACT_DESC[a]}</p>${err ? `<p class="why">${esc(err)}</p>` : ''}</div></section>`;
+  }
   function lotusHTML(d, s, active) {
+    if (ck.why != null) return whyHTML(d, s);
     const known = d.boards[s].med;
-    const karma = [0, 1, 2, 3, 4, 5, 6].map((c) => `<span class="kt c${c}" title="Plénitude ${NAMES[c]}">${known.includes(c) ? d.karma[c] : '?'}</span>`).join('');
+    const picking = ck.mode === 'med' || (ck.mode === 'act' && C.ACTIONS[ck.action].swap);
+    const karma = [0, 1, 2, 3, 4, 5, 6].map((c) => `<span class="kt c${c}" role="img" aria-label="${NAMES[c]} : ${known.includes(c) ? d.karma[c] : 'inconnue'}">${known.includes(c) ? d.karma[c] : '?'}</span>`).join('');
     const sel = new Set(ck.mode === 'take' ? ck.cells : []);
     const col = ck.mode === 'take' && ck.cells.length ? C.column(ck.cells[0]) : -1;
     const cols = [0, 1, 2].map((c) => {
       const cells = [0, 1, 2].map((r) => {
         const i = c * 3 + r, v = d.maya[i];
-        if (v < 0) return '<span class="gslot big"></span>';
+        if (v < 0) return '<span class="mcell"><span class="gslot big"></span></span>';
         return active
-          ? `<button class="gem g${v} big pick ${sel.has(i) ? 'sel' : ''}" data-act="ckCell" data-i="${i}" aria-label="Énergie ${EF[v]}, courant ${c + 1}"></button>`
-          : gem(v, 'big');
+          ? `<button class="mcell ${sel.has(i) ? 'sel' : ''}" data-act="ckCell" data-i="${i}" aria-pressed="${sel.has(i)}" aria-label="Énergie ${EF[v]}, courant ${c + 1}">${gem(v, 'big')}</button>`
+          : `<span class="mcell">${gem(v, 'big')}</span>`;
       }).join('');
-      return `<div class="courant ${col === c ? 'on' : ''}">${cells}</div>`;
+      return `<div class="courant ${col === c ? 'on' : ''}" role="group" aria-label="Courant ${c + 1}">${cells}</div>`;
     }).join('');
     const bag = d.bag.reduce((a, x) => a + x, 0);
-    return `<section class="lotus"><div class="karma" aria-label="Karma : valeurs de plénitude que tu connais">${karma}</div><div class="maya">${cols}</div><p class="bagline small">Sac : ${bag} énergie${bag > 1 ? 's' : ''}</p></section>`;
+    const title = ck.mode === 'med' ? 'Méditer' : picking ? 'Choisir' : 'Recevoir';
+    return `<section class="lotus"><div class="lhead"><span class="zt">${title}</span>${ck.mode === 'med' ? '' : `<div class="karma" role="group" aria-label="Valeurs de plénitude que tu connais">${karma}</div>`}<span class="zt bag">Sac ${bag}</span></div>${picking ? pickerHTML(d, s) : `<div class="maya">${cols}</div>`}</section>`;
   }
 
+  // Always present, so nothing below moves when a turn ends.
   function lastHTML(d, s) {
     const L = d.last;
-    if (!L || L.seat === s || d.status !== 'play') return '';
+    if (!L) return `<div class="last idle"><span>Début de la partie : ${d.turn === s ? 'tu commences' : esc(nm(d.turn)) + ' commence'}</span></div>`;
+    const me_ = L.seat === s, v = me_ ? 'as' : 'a';
     let t;
-    if (L.type === 'take') t = `a pris ${L.colors.map((c) => gem(c, 'xs')).join('')} → ${L.target === 'b' ? 'bulles' : 'chakra ' + NAMES[L.target]}`;
-    else if (L.type === 'channel') t = `a canalisé : ${ACT_LABEL[L.action]}`;
-    else if (L.type === 'swap') t = `a échangé une énergie apaisée contre ${gem(L.color, 'xs')}`;
-    else t = `a médité${L.color != null ? ` (jeton ${NAMES[L.color]})` : ''}`;
-    return `<button class="last cklast" data-act="ckOpp"><span><b>${esc(nm(L.seat))}</b> ${t}</span></button>`;
+    if (L.type === 'take') t = `${v} pris ${L.colors.map((c) => gem(c, 'xs')).join('')} → ${L.target === 'b' ? 'bulles' : 'chakra ' + NAMES[L.target]}`;
+    else if (L.type === 'channel') t = `${v} canalisé : ${ACT_LABEL[L.action]}`;
+    else if (L.type === 'swap') t = `${v} échangé une énergie apaisée contre ${gem(L.color, 'xs')}`;
+    else t = `${v} médité${L.color != null ? ` (jeton ${NAMES[L.color]})` : ''}`;
+    return me_ ? `<div class="last cklast idle"><span><b>Tu</b> ${t}</span></div>` : `<button class="last cklast" data-act="ckOpp"><span><b>${esc(nm(L.seat))}</b> ${t}</span></button>`;
   }
 
   /* ---------- Dock ---------- */
@@ -142,23 +162,25 @@ const ChakraUI = (() => {
       if (d.pendingBy !== s) return `${off}<p class="msg muted">${esc(cap(opp))} choisit une de tes énergies ${EFP[d.pending[0].color]} en trop, qui retourne dans le sac.</p>`;
       return `${off}<p class="msg"><b>${esc(cap(opp))} a 4 énergies ${EFP[d.pending[0].color]}.</b> Choisis celle qui retourne dans le sac.</p><div class="row"><button class="btn primary" data-act="ckOpenEx">Choisir</button></div>`;
     }
-    if (d.turn !== s) return `${off}<p class="msg muted">Au tour de ${esc(opp)}.</p>`;
     const b = d.boards[s];
+    if (ck.why != null) {
+      return `${off}<p class="msg ${d.turn === s ? '' : 'muted'}">${d.turn === s ? 'Tu peux toujours prendre des énergies ou méditer.' : `Au tour de ${esc(opp)}.`}</p><div class="row"><button class="btn" data-act="ckCancel">Compris</button></div>`;
+    }
+    if (d.turn !== s) return `${off}<p class="msg muted">Au tour de ${esc(opp)}.</p>`;
     const pend = ui.pending;
     if (ck.mode === 'take') {
       const err = C.takeError(d.maya, ck.cells);
       const n = ck.cells.length;
       const list = ck.cells.map((i) => gem(d.maya[i], 'xs')).join('');
       if (err) return `${off}<p class="msg">${list} ${esc(err)}</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button></div>`;
-      if (ck.target == null) return `${off}<p class="msg">${list} Touche les bulles ou un chakra de ton plateau${C.inspLeft(b) ? '' : ' (plus de jeton Inspiration : bulles seulement)'}.</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button></div>`;
-      const dest = ck.target === 'b' ? 'bulles de Bhagya' : `chakra ${NAMES[ck.target]}, jeton Inspiration dans l’encoche`;
+      if (ck.target == null) return `${off}<p class="msg">${list} Touche les bulles ou un chakra de ton plateau${C.inspLeft(b) ? '' : ' (plus de jeton : bulles seulement)'}.</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button></div>`;
+      const dest = ck.target === 'b' ? 'bulles de Bhagya' : `chakra ${NAMES[ck.target]}, avec un jeton Inspiration`;
       return `${off}<p class="msg">${list} → ${dest}</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button><button class="btn primary" data-act="ckConfirm" ${pend ? 'disabled' : ''}>${pend ? 'Envoi…' : `Prendre ${n > 1 ? 'les ' + n : 'l’énergie'}`}</button></div>`;
     }
     if (ck.mode === 'act') {
       const a = ck.action;
       if (C.ACTIONS[a].swap) {
-        const chips = d.bag.map((n, c) => (c < 7 && n > 0 ? `<button class="cchip ${ck.swapColor === c ? 'sel' : ''}" data-act="ckSwapColor" data-c="${c}" aria-label="${NAMES[c]}">${gem(c, 'xs')}</button>` : '')).join('');
-        return `${off}<p class="msg">${ACT_DESC[a]}</p><div class="chips">${chips}</div><div class="row"><button class="btn" data-act="ckCancel">Annuler</button><button class="btn primary" data-act="ckConfirm" ${ck.swapColor == null || pend ? 'disabled' : ''}>Valider</button></div>`;
+        return `${off}<p class="msg">Ton énergie apaisée retourne dans la boîte. Choisis la couleur à prendre dans le sac.</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button><button class="btn primary" data-act="ckConfirm" ${ck.swapColor == null || pend ? 'disabled' : ''}>Valider</button></div>`;
       }
       const rest = C.remainingSteps(a, ck.moves) || [];
       const chips = rest.map((x) => `<span class="step">${x === 'pm' ? '↓1 / ↑1' : (x > 0 ? '↓' + x : '↑' + -x)}</span>`).join('');
@@ -166,18 +188,18 @@ const ChakraUI = (() => {
       if (ck.pick) {
         const { b: pb, moved } = movePreview(b);
         const opts = optionsFor(pb, moved, rest, ck.pick.pos, ck.pick.color);
-        return `${off}<p class="msg">Énergie ${EF[ck.pick.color]} : dans quel sens ?</p><div class="row">${opts.map((x) => `<button class="btn" data-act="ckDir" data-d="${x}">${dirLabel(x)}</button>`).join('')}</div><div class="row"><button class="btn" data-act="ckCancel">Annuler</button></div>`;
+        return `${off}<p class="msg">Énergie ${EF[ck.pick.color]} : dans quel sens ?</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button>${opts.map((x) => `<button class="btn primary" data-act="ckDir" data-d="${x}">${dirLabel(x)}</button>`).join('')}</div>`;
       }
-      return `${off}<p class="msg">À faire : ${chips} Touche une énergie encadrée.</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button>${ck.moves.length ? '<button class="btn" data-act="ckRedo">Recommencer</button>' : ''}</div>`;
+      return `${off}<p class="msg">${ck.moves.length ? `Reste ${chips}` : ACT_DESC[a]} Touche une énergie entourée.</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button>${ck.moves.length ? '<button class="btn" data-act="ckRedo">Recommencer</button>' : ''}</div>`;
     }
     if (ck.mode === 'med') {
       const free = [0, 1, 2, 3, 4, 5, 6].filter((c) => !b.med.includes(c));
       const back = b.actions.filter(Boolean).length;
-      const chips = free.map((c) => `<button class="cchip ${ck.medColor === c ? 'sel' : ''}" data-act="ckMedColor" data-c="${c}" aria-label="${NAMES[c]}"><span class="kt c${c}">?</span></button>`).join('');
       const ready = !free.length || ck.medColor != null;
-      return `${off}<p class="msg">Tu récupères ${back} jeton${back > 1 ? 's' : ''} Inspiration${free.length ? ' et tu choisis un jeton Méditation : sa valeur de plénitude te sera révélée.' : '.'}</p>${free.length ? `<div class="chips">${chips}</div>` : ''}<div class="row"><button class="btn" data-act="ckCancel">Annuler</button><button class="btn primary" data-act="ckConfirm" ${!ready || pend ? 'disabled' : ''}>Méditer</button></div>`;
+      const got = back ? `Tu récupères ${back} jeton${back > 1 ? 's' : ''} Inspiration. ` : '';
+      return `${off}<p class="msg">${got}${free.length ? 'Choisis le chakra dont tu veux connaître la valeur.' : 'Tu connais déjà toutes les valeurs.'}</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button><button class="btn primary" data-act="ckConfirm" ${!ready || pend ? 'disabled' : ''}>${pend ? 'Envoi…' : 'Méditer'}</button></div>`;
     }
-    return `${off}<p class="msg"><b>À toi.</b> Prends des énergies dans un courant, choisis une action, ou médite.</p><div class="row"><button class="btn" data-act="ckMed" ${active ? '' : 'disabled'}>Méditer</button></div>`;
+    return `${off}<p class="msg"><b class="you">À toi</b> Prends des énergies, canalise-les, ou médite.</p><div class="row"><button class="btn" data-act="ckMed" ${active ? '' : 'disabled'}>Méditer</button></div>`;
   }
 
   /* ---------- Overlays ---------- */
@@ -188,29 +210,22 @@ const ChakraUI = (() => {
     const L = d.last;
     const just = L && L.seat === o && L.type === 'take' && L.target !== 'b' ? +L.target : null;
     const meds = b.med.map((c) => `<span class="kt c${c}">?</span>`).join('');
-    const head = ex
-      ? `<p class="msg"><b>Choisis l’énergie ${EF[ex.color]} de ${esc(nm(o))} qui retourne dans le sac.</b></p>`
-      : `<div class="gh"><span class="whoami sm">${em(o)}<b>${esc(nm(o))}</b></span><span class="small">${C.harmCount(b)}/5 harmonisés</span>${exMode ? '' : '<button class="iconbtn" data-act="closeOv" aria-label="Fermer">×</button>'}</div>`;
+    const head = `<div class="gh"><span class="whoami sm">${em(o)}<b>${esc(nm(o))}</b></span><span class="small">${C.harmCount(b)}/5 harmonisés</span>${CLOSE_BTN}</div>`;
     const foot = ex
       ? `<div class="row"><button class="btn primary" data-act="ckExConfirm" ${ck.exSel && !ui.pending ? '' : 'disabled'}>Remettre dans le sac</button></div>`
       : `<p class="small">Jetons Méditation : ${meds || '–'} (valeurs secrètes)</p>`;
-    return `<div class="ov" ${exMode ? '' : 'data-act="closeOv"'}><div class="ovp ckopp" data-act="noop">${head}
-      <div class="ckopp-body">${boardHTML(b, { exColor: ex ? ex.color : null, exSel: ck.exSel, just })}${actionsHTML(b, o, false)}</div>${foot}</div></div>`;
+    // Mandatory choice: the board takes the whole height so each energy is easy to hit.
+    if (ex) return dlg('ex', `Énergie en trop chez ${esc(nm(o))}`, 'ckex', `${boardHTML(b, { exColor: ex.color, exSel: ck.exSel })}<div class="ckex-t"><h2>${esc(nm(o))} a 4 énergies ${EFP[ex.color]}</h2><p>La limite est de 3 par couleur. Touche celle qui retourne dans le sac.</p>${foot}</div>`, '');
+    return dlg('opp', `Plateau de ${esc(nm(o))}`, 'ckopp', `${head}
+      <div class="ckopp-body">${boardHTML(b, { just })}${actionsHTML(b, o, false, false)}</div>${foot}`);
   }
   function howHTML() {
     return `<div class="how"><ol>
       <li><b>Recevoir :</b> touche 1 à 3 énergies de couleurs différentes dans un même courant du Maya (une noire du courant est obligatoire), puis les bulles ou un chakra.</li>
-      <li><b>Canaliser :</b> touche une action à gauche, puis les énergies à déplacer. Les chakras harmonisés sont sautés.</li>
+      <li><b>Canaliser :</b> touche une action, puis les énergies à déplacer. ↓2 veut dire « descendre de deux chakras ». Les chakras harmonisés sont sautés. Une action grisée t’explique pourquoi quand tu la touches.</li>
       <li><b>Méditer :</b> tu récupères tes jetons des actions et découvres une valeur de plénitude.</li>
-    </ol><p class="muted small">Un chakra est harmonisé avec 3 énergies de sa couleur. Les énergies noires apaisées descendent dans la Terre : 1 point chacune. La partie s’arrête quand quelqu’un harmonise 5 chakras, en finissant le tour.</p></div>`;
+    </ol><p class="muted small">Les ronds « ? » en haut du lotus sont les valeurs de plénitude des sept chakras. Un chakra est harmonisé avec 3 énergies de sa couleur. Les énergies noires apaisées descendent dans la Terre : 1 point chacune. La partie s’arrête quand quelqu’un harmonise 5 chakras, en finissant le tour.</p></div>`;
   }
-  function menuOV() {
-    const ab = ck.confirmAbandon
-      ? `<p class="small">La partie sera close sans vainqueur. Confirmer ?</p><div class="row"><button class="btn" data-act="ckAbNo">Non</button><button class="btn danger" data-act="abandonYes">Abandonner</button></div>`
-      : '<button class="btn danger" data-act="ckAb">Abandonner la partie</button>';
-    return `<div class="ov" data-act="closeOv"><div class="ovp menu" data-act="noop"><div class="card-h"><h2>Salon <span class="mono">${roomCode}</span></h2><button class="iconbtn" data-act="closeOv" aria-label="Fermer">×</button></div>${howHTML()}<div class="row"><button class="btn" data-act="home">Accueil</button></div>${ab}</div></div>`;
-  }
-
   /* ---------- Stage ---------- */
   function stageHTML() {
     const d = game, s = mySeat(), o = 1 - s;
@@ -234,17 +249,19 @@ const ChakraUI = (() => {
       const rest = C.remainingSteps(ck.action, ck.moves) || [];
       if (rest.length) gemOk = (pos, color) => optionsFor(pv.b, pv.moved, rest, pos, color).length > 0;
     }
-    const pill = (x) => `<div class="pill ${d.status === 'play' && (d.pendingBy >= 0 ? d.pendingBy === x : d.turn === x) ? 'turn' : ''}">${em(x)}<span class="pn">${esc(nm(x))}</span><b class="num" title="Chakras harmonisés">${C.harmCount(d.boards[x])}<small>/5</small></b></div>`;
+    const pill = (x) => {
+      const n = C.harmCount(d.boards[x]);
+      return pillHTML(x, { turn: d.status === 'play' && (d.pendingBy >= 0 ? d.pendingBy === x : d.turn === x), score: `${n}<small>/5</small>`, unit: `${n} chakras harmonisés sur 5`, act: 'ckOpp' });
+    };
     let ov = '';
     if (mine && d.pendingBy === s && ck.ov === 'ex') ov = oppOV(d, s, true);
     else if (ck.ov === 'opp' || ui.ov === 'opp') ov = oppOV(d, s, false);
     else if (ui.ov === 'menu') ov = menuOV();
-    return `<div class="ck-left"><div class="gh ckh"><span class="eyebrow">Ton plateau</span><span class="small">${C.harmCount(b)}/5</span></div>${boardHTML(view, { known: true, dest, gemOk, picked: ck.pick, notchPreview, chosen })}</div>
-    <div class="ck-mid">${actionsHTML(b, s, active && (ck.mode === null || ck.mode === 'act'))}</div>
+    else if (ui.ov === 'rules') ov = rulesOV();
+    return `<h1 class="sr">Partie de ${GAMES.chakra.name}</h1><div class="ck-left">${boardHTML(view, { known: true, dest, gemOk, picked: ck.pick, notchPreview, chosen })}</div>
+    <div class="ck-mid">${actionsHTML(b, s, active && !(ck.mode === 'act' && ck.moves.length), true)}</div>
     <div class="g-right">
-      <div class="g-top">${pill(s)}<button class="pill-btn" data-act="ckOpp" aria-label="Voir le plateau de ${esc(nm(o))}">${pill(o)}</button>
-        <button class="iconbtn" data-act="ckOpp" aria-label="Voir le plateau de ${esc(nm(o))}">${OPP_ICON}</button>
-        <button class="iconbtn" data-act="menu" aria-label="Menu">⋯</button></div>
+      <div class="g-top">${pill(s)}${pill(o)}${MENU_BTN}</div>
       ${lastHTML(d, s)}
       <div class="g-src">${lotusHTML(d, s, active && (ck.mode === null || ck.mode === 'take'))}</div>
       <div class="g-act">${dockHTML(d, s, active)}</div>
@@ -256,17 +273,18 @@ const ChakraUI = (() => {
     const d = game;
     const s = Math.max(0, mySeat()), o = 1 - s;
     const t = room.tally || {};
-    let card;
+    let card, head_;
     if (d.result && d.result.abandoned) {
-      card = `<div class="hero"><span class="eyebrow">Salon ${roomCode} · Chakras</span><h1>Partie abandonnée</h1></div><section class="card"><p>${d.result.by === s ? 'Tu as abandonné' : esc(cap(nm(d.result.by))) + ' a abandonné'} la partie.</p></section>`;
+      head_ = heroHTML('Partie abandonnée');
+      card = `<section class="card"><p>${d.result.by === s ? 'Tu as abandonné' : esc(cap(nm(d.result.by))) + ' a abandonné'} la partie.</p></section>`;
     } else {
       const r = d.result, D = r.detail;
       const head = r.winner === -1 ? 'Égalité parfaite' : r.winner === s ? 'Tu as gagné' : `${cap(nm(r.winner))} gagne`;
       const karma = [0, 1, 2, 3, 4, 5, 6].map((c) => `<span class="kt c${c}">${d.karma[c]}</span>`).join('');
       const row = (label, f) => `<tr><td>${label}</td><td>${f(s)}</td><td>${f(o)}</td></tr>`;
       const harm = (x) => `<span class="hgems">${D[x].harm.map((i) => gem(i, 'xs')).join('')}</span> ${D[x].chakraPts}`;
-      card = `<div class="hero"><span class="eyebrow">Salon ${roomCode} · partie ${d.gameNo || 1} · Chakras</span><h1>${esc(head)}</h1><p class="score-line num">${r.final[s]} à ${r.final[o]}</p></div>
-      <section class="card"><span class="eyebrow">Karma révélé</span><div class="karma big">${karma}</div>
+      head_ = heroHTML(esc(head), `<p class="score-line num">${r.final[s]} à ${r.final[o]}</p>`);
+      card = `<section class="card"><h2>Détail du score</h2><span class="lbl">Valeur de chaque chakra</span><div class="karma big">${karma}</div>
       <table class="sum"><thead><tr><th></th><th>${esc(nm(s))}</th><th>${esc(nm(o))}</th></tr></thead><tbody>
       ${row('Chakras harmonisés', harm)}
       ${row('Énergies apaisées', (x) => '+' + D[x].terre)}
@@ -276,9 +294,9 @@ const ChakraUI = (() => {
     }
     const tl = `<div class="tally"><div><div class="big">${t['w' + s] || 0}</div><div class="small">${esc(nm(s))}</div></div><div class="muted small">${t.t ? `${t.t} nul${t.t > 1 ? 's' : ''}` : 'dans ce salon'}</div><div><div class="big">${t['w' + o] || 0}</div><div class="small">${esc(nm(o))}</div></div></div>`;
     const canPlay = mySeat() >= 0;
-    return `${card}<section class="card">${tl}
+    return `${barHTML(`${GAMES.chakra.name} · partie ${d.gameNo || 1}`, { back: 'Quitter le salon' })}${head_}<section class="card">${tl}
       ${canPlay ? `<button class="btn primary" data-act="rematch" ${ui.pending ? 'disabled' : ''}>Revanche</button><p class="small muted">${esc(cap(nm(1 - (d.firstSeat ?? 0))))} commencera.</p>` : ''}
-      <button class="btn" data-act="home">Accueil</button></section>`;
+      <button class="btn" data-act="home">Quitter le salon</button></section>${card}`;
   }
 
   /* ---------- Actions ---------- */
@@ -298,6 +316,7 @@ const ChakraUI = (() => {
       if (!ck.cells.length) ck.mode = null;
       render();
     },
+    ckWhy(el) { const a = +el.dataset.a, was = ck.why; ck = fresh(); ck.why = was === a ? null : a; render(); },
     ckDest(el) { const t = el.dataset.t; ck.target = t === 'b' ? 'b' : +t; render(); },
     ckAction(el) {
       const a = +el.dataset.a;
@@ -337,12 +356,12 @@ const ChakraUI = (() => {
       const s = mySeat(), arg = { ...ck.exSel };
       commit((g) => C.resolveExcess(g, s, arg));
     },
-    ckAb() { ck.confirmAbandon = true; render(); },
-    ckAbNo() { ck.confirmAbandon = false; render(); },
   };
-  const closeOverlays = () => { ck.ov = null; ck.confirmAbandon = false; };
+  const closeOverlays = () => { ck.ov = null; };
 
   return {
+    howHTML, busy: () => ck.mode !== null || ck.why != null, overlay: () => ck.ov !== null,
+    cancel() { const ov = ck.ov; ck = fresh(); ck.ov = ov; },
     reset, stageHTML, resultHTML, actions, isMine, closeOverlays,
     newGame: (startSeat) => C.newGame({ startSeat }),
     autoOverlay() { const s = mySeat(); if (game && game.pendingBy === s && s >= 0 && game.status === 'play') ck.ov = 'ex'; },

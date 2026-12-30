@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Jeux à deux</title>
 <meta name="description" content="Faïence et Chakras à deux joueurs, chacun sur son téléphone.">
-<meta name="theme-color" content="#22487A">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#E7EDF4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0B1322">
+<meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Jeux à deux">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -21,6 +23,7 @@
 <body>
 <div id="page"><main class="wrap"><p class="muted pad">Chargement…</p></main></div>
 <div id="stage" class="stage" hidden><div id="stage-in" class="stage-in"></div></div>
+<div id="live" class="sr" role="status" aria-live="polite"></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script>window.__cfgErr = null; window.addEventListener('error', function (e) { if (e && e.filename && /config\.js/.test(e.filename)) window.__cfgErr = String(e.message || 'erreur'); });</script>
 <script src="config.js"></script>
