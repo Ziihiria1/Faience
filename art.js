@@ -1,6 +1,6 @@
 /* Jeux à deux — drawings. Everything is original line-and-flat-colour SVG, built from a few parts:
-   tile heads (Faïence pieces, also the profile emblems), energy drops (Chakras pieces), full characters and doodles.
-   Pieces are injected as CSS backgrounds (.k0…, .g0…); characters are returned as inline SVG strings. No game logic here. */
+   tile characters (profile emblems and illustrations), energy drops (Chakras pieces), full characters and doodles.
+   Character heads (.head.k0…) and energies (.g0…) are injected as CSS backgrounds; characters are returned as inline SVG strings. No game logic here. */
 const Art = (() => {
   const INK = '#15131F';
   const T = [['#3A78E0', '#2456B0'], ['#FFA41C', '#DB7A00'], ['#F2452F', '#BB2A1B'], ['#34313F', '#211F2B'], ['#54D8DC', '#2BA9B4']];
@@ -130,7 +130,7 @@ const Art = (() => {
 
   /* ---------- Pieces as CSS ---------- */
   const css = [
-    ...T.map((_, k) => `.tile.k${k},.slot.hint.k${k}::after{background-image:${uri(tileSVG(k))}}`),
+    ...T.map((_, k) => `.head.k${k}{background-image:${uri(tileSVG(k))}}`),
     ...G.map((_, c) => `.g${c}{--drop:${uri(dropSVG(c))}}`),
     `.gem{--eyes:${uri(eyesSVG('open'))}}.gem.g7{--eyes:${uri(eyesSVG('cross'))}}.gem.g7.calm{--eyes:${uri(eyesSVG('calm'))}}.signs .gem:not(.g7){--eyes:none}`,
   ].join('\n');

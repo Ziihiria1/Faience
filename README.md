@@ -22,7 +22,8 @@ Des cartes à collectionner : aplats de couleur vive, personnages au trait noir 
 1. **Aplat = fond. Contour noir épais = pièce, personnage ou commande.** Un élément qui ne se touche pas n'a pas de contour.
 2. **Citron vert = maintenant** : à qui de jouer, ce qui est choisi, le bouton qui valide.
 
-- Chaque couleur de tuile est un personnage, qui sert aussi d'emblème de profil : Cyklo (bleu), Piou (orange), Croc (rouge), Minuit (noir), Dodo (cyan). Son visage aide aussi à distinguer les couleurs.
+- Cinq personnages, un par couleur de tuile, servent d'emblèmes de profil et d'illustrations : Cyklo (bleu), Piou (orange), Croc (rouge), Minuit (noir), Dodo (cyan).
+- En partie, les tuiles à motifs et le plateau pierre et bleu de Faïence gardent leur dessin d'origine.
 - Bleu pour Faïence, prune pour Chakras. Le thème sombre assombrit les fonds et garde les pièces.
 - Tous les dessins sont originaux et se trouvent dans `art.js`. Police : Archivo.
 - Après une modification, augmente le numéro `?v=` des fichiers dans `index.html` : les téléphones chargent alors la nouvelle version ensemble.

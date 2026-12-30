@@ -11,6 +11,7 @@ const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const tile = (k, cls = '') => (k === Engine.TOKEN ? `<span class="tile tok ${cls}">1</span>` : `<span class="tile k${k} ${cls}"></span>`);
+const head = (k) => `<span class="head k${k}"></span>`; // a player's emblem
 const tiles = (n, k) => `${n} tuile${n > 1 ? 's' : ''} ${ADJ[k][n > 1 ? 1 : 0]}`;
 const svg = (d, sz = 20) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
@@ -97,7 +98,7 @@ const players = () => {
 };
 const mySeat = () => players().findIndex((p) => p && p.id === meId);
 const nm = (s) => (players()[s] ? players()[s].name : 'en attente');
-const em = (s) => (players()[s] ? tile(players()[s].k) : '<span class="tile tok">?</span>');
+const em = (s) => (players()[s] ? head(players()[s].k) : '<span class="tile tok">?</span>');
 
 function resetSel() { ui.sel = null; ui.staged = null; ui.plan = null; ui.zoom = null; }
 
@@ -200,7 +201,7 @@ function howHTML() {
     <li>Touche une ligne de ton plateau, ou le plancher. Les tuiles apparaissent en pointillés.</li>
     <li><b>Valider</b> envoie le coup. <b>Annuler</b> remet tout en place.</li>
   </ol>
-  <p class="muted small">Les pastilles blanches sur les lignes complètes donnent les points que tu marquerais si la manche s’arrêtait maintenant. Touche le nom de ton adversaire, en haut, pour voir son plateau.</p></div>`;
+  <p class="muted small">Les nombres verts sur les lignes complètes donnent les points que tu marquerais si la manche s’arrêtait maintenant. Touche le nom de ton adversaire, en haut, pour voir son plateau.</p></div>`;
 }
 
 /* ---------- Portrait screens ---------- */
@@ -208,7 +209,7 @@ function howHTML() {
 function barHTML(label, { back = '', chip = false, h1 = false } = {}) {
   const p = me();
   const T = h1 ? 'h1 tabindex="-1"' : 'span';
-  return `<header class="bar">${back ? `<button class="iconbtn" data-act="back" aria-label="${back}">${ICON.back}</button>` : ''}<${T} class="bar-t">${label}</${h1 ? 'h1' : 'span'}>${chip && p ? `<button class="mechip" data-act="profile" aria-label="Profil ${esc(p.name)} : changer">${tile(p.k)}<span>${esc(p.name)}</span></button>` : ''}</header>`;
+  return `<header class="bar">${back ? `<button class="iconbtn" data-act="back" aria-label="${back}">${ICON.back}</button>` : ''}<${T} class="bar-t">${label}</${h1 ? 'h1' : 'span'}>${chip && p ? `<button class="mechip" data-act="profile" aria-label="Profil ${esc(p.name)} : changer">${head(p.k)}<span>${esc(p.name)}</span></button>` : ''}</header>`;
 }
 const heroHTML = (title, sub = '') => `<div class="hero"><h1 tabindex="-1">${title}</h1>${sub}</div>`;
 // The winner's points first, so the line reads as a sentence under « X gagne ».
@@ -245,9 +246,9 @@ function profileHTML() {
       return `<div class="prow confirm"><span>Supprimer <b>${esc(p.name)}</b> de ce téléphone, avec son bilan ?</span><div class="row"><button class="btn" data-act="delNo">Non</button><button class="btn danger" data-act="delYes" data-v="${p.id}">Supprimer</button></div></div>`;
     }
     const cur = p.id === meId;
-    return `<div class="prow"><button class="pbtn" data-act="useProfile" data-v="${p.id}" aria-pressed="${cur}">${tile(p.k)}<span class="pn">${esc(p.name)}</span>${cur ? '<span class="chip">Actif</span>' : ''}</button><button class="pdel" data-act="delAsk" data-v="${p.id}" aria-label="Supprimer ${esc(p.name)}">${ICON.close}</button></div>`;
+    return `<div class="prow"><button class="pbtn" data-act="useProfile" data-v="${p.id}" aria-pressed="${cur}">${head(p.k)}<span class="pn">${esc(p.name)}</span>${cur ? '<span class="chip">Actif</span>' : ''}</button><button class="pdel" data-act="delAsk" data-v="${p.id}" aria-label="Supprimer ${esc(p.name)}">${ICON.close}</button></div>`;
   }).join('');
-  const emb = [0, 1, 2, 3, 4].map((k) => `<button data-act="setPk" data-v="${k}" aria-pressed="${ui.pk === k}" aria-label="${Art.CAST[k].name}, emblème ${Art.CAST[k].col}">${tile(k)}</button>`).join('');
+  const emb = [0, 1, 2, 3, 4].map((k) => `<button data-act="setPk" data-v="${k}" aria-pressed="${ui.pk === k}" aria-label="${Art.CAST[k].name}, emblème ${Art.CAST[k].col}">${head(k)}</button>`).join('');
   return `${barHTML(list.length ? 'Qui joue ?' : 'Crée ton profil', { back: me() ? 'Retour' : '', h1: true })}
   ${!list.length && ui.joinCode ? `<p class="invite">Invitation au salon <b class="mono">${esc(ui.joinCode)}</b>. La partie s’ouvre dès que ton profil est créé.</p>` : ''}
   ${list.length ? `<section class="card"><h2>Profils</h2><div class="plist">${rows}</div></section>` : ''}
@@ -275,7 +276,7 @@ function roomsListHTML(type, done) {
       waiting: 'Personne n’a encore rejoint', mine: 'À toi de jouer', theirs: 'À son tour de jouer', over: 'Terminée : score et revanche', full: 'Salon complet', err: 'État inconnu : pas de connexion',
     }[r.status] || 'Chargement…';
     const g = r.type && !type ? `${GAMES[r.type].name} · ` : '';
-    return `<div class="gamerow ${r.status === 'mine' ? 'mine' : ''}"><button class="go" data-act="resume" data-v="${r.code}"><span class="mini-art ${r.type === 'chakra' ? 'ck' : 'az'}">${r.type === 'chakra' ? '<span class="gem g0"></span>' : tile(1)}</span><span class="gr-t"><b>${opp}</b><span>${g}${st}</span></span>${ICON.next}</button><button class="pdel" data-act="forget" data-v="${r.code}" aria-label="Retirer de la liste : ${r.opp ? 'contre ' + esc(r.opp) : 'salon ' + r.code}">${ICON.close}</button></div>`;
+    return `<div class="gamerow ${r.status === 'mine' ? 'mine' : ''}"><button class="go" data-act="resume" data-v="${r.code}"><span class="mini-art ${r.type === 'chakra' ? 'ck' : 'az'}">${r.type === 'chakra' ? '<span class="gem g0"></span>' : head(1)}</span><span class="gr-t"><b>${opp}</b><span>${g}${st}</span></span>${ICON.next}</button><button class="pdel" data-act="forget" data-v="${r.code}" aria-label="Retirer de la liste : ${r.opp ? 'contre ' + esc(r.opp) : 'salon ' + r.code}">${ICON.close}</button></div>`;
   }).join('');
   return `<section class="rooms"><h2>${done ? 'Parties terminées' : 'Parties en cours'}</h2>${rows}</section>`;
 }
