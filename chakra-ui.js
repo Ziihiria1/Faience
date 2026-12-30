@@ -8,6 +8,7 @@ const ChakraUI = (() => {
   const SANSKRIT = ['Sahasrara', 'Ajna', 'Vishuddha', 'Anahata', 'Manipura', 'Svadhisthana', 'Muladhara'];
   const MEANING = ['Spiritualité', 'Intuition', 'Communication', 'Amour', 'Discernement', 'Créativité', 'Courage'];
   const ACT_LABEL = ['3 × ↓1', '↓2 + ↓1', '↓3', '↑2', '2 × ↑1', '↓1 + ↑1', '↓1 ou ↑1', 'Terre → bulle'];
+  const ACT_VERB = ['Descendre', 'Descendre', 'Descendre', 'Monter', 'Monter', 'Les deux', 'Au choix', 'Échanger'];
   const ACT_DESC = [
     'Descendre trois énergies d’un chakra chacune.',
     'Descendre une énergie de deux chakras, et une autre d’un chakra.',
@@ -96,7 +97,7 @@ const ChakraUI = (() => {
       const covered = b.actions[a];
       const can = interactive && !covered && !C.actionError(game, s, a);
       const sel = (ck.mode === 'act' && ck.action === a) || (mine && ck.why === a);
-      const inner = `<span class="al">${ACT_LABEL[a]}</span>${covered ? '<span class="insp on"></span>' : ''}`;
+      const inner = `<span class="av">${ACT_VERB[a]}</span><span class="al">${ACT_LABEL[a]}</span>${covered ? '<span class="insp on"></span>' : ''}`;
       const cls = `atile ${covered ? 'covered' : can || !mine ? '' : 'off'} ${sel ? 'sel' : ''}`;
       if (!mine) return `<div class="${cls}" role="img" aria-label="${ACT_DESC[a]}${covered ? ' Déjà utilisée.' : ''}">${inner}</div>`;
       return `<button class="${cls}" data-act="${can ? 'ckAction' : 'ckWhy'}" data-a="${a}" aria-pressed="${sel}" aria-label="${ACT_DESC[a]}${can ? '' : ' Indisponible.'}">${inner}</button>`;
@@ -159,14 +160,14 @@ const ChakraUI = (() => {
     const opp = nm(1 - s);
     const off = conn ? '' : '<p class="msg warn">Hors ligne : reconnexion en cours…</p>';
     if (d.pendingBy >= 0) {
-      if (d.pendingBy !== s) return `${off}<p class="msg muted">${esc(cap(opp))} choisit une de tes énergies ${EFP[d.pending[0].color]} en trop, qui retourne dans le sac.</p>`;
+      if (d.pendingBy !== s) return `${off}<p class="msg muted">${esc(cap(opp))} choisit une de tes énergies ${EFP[d.pending[0].color]} en trop, qui retourne dans le sac.</p>${nudgeHTML(1 - s)}`;
       return `${off}<p class="msg"><b>${esc(cap(opp))} a 4 énergies ${EFP[d.pending[0].color]}.</b> Choisis celle qui retourne dans le sac.</p><div class="row"><button class="btn primary" data-act="ckOpenEx">Choisir</button></div>`;
     }
     const b = d.boards[s];
     if (ck.why != null) {
       return `${off}<p class="msg ${d.turn === s ? '' : 'muted'}">${d.turn === s ? 'Tu peux toujours prendre des énergies ou méditer.' : `Au tour de ${esc(opp)}.`}</p><div class="row"><button class="btn" data-act="ckCancel">Compris</button></div>`;
     }
-    if (d.turn !== s) return `${off}<p class="msg muted">Au tour de ${esc(opp)}.</p>`;
+    if (d.turn !== s) return `${off}<p class="msg muted">Au tour de ${esc(opp)}.</p>${nudgeHTML(1 - s)}`;
     const pend = ui.pending;
     if (ck.mode === 'take') {
       const err = C.takeError(d.maya, ck.cells);
@@ -199,7 +200,11 @@ const ChakraUI = (() => {
       const got = back ? `Tu récupères ${back} jeton${back > 1 ? 's' : ''} Inspiration. ` : '';
       return `${off}<p class="msg">${got}${free.length ? 'Choisis le chakra dont tu veux connaître la valeur.' : 'Tu connais déjà toutes les valeurs.'}</p><div class="row"><button class="btn" data-act="ckCancel">Annuler</button><button class="btn primary" data-act="ckConfirm" ${!ready || pend ? 'disabled' : ''}>${pend ? 'Envoi…' : 'Méditer'}</button></div>`;
     }
-    return `${off}<p class="msg"><b class="you">À toi</b> Prends des énergies, canalise-les, ou médite.</p><div class="row"><button class="btn" data-act="ckMed" ${active ? '' : 'disabled'}>Méditer</button></div>`;
+    // Only offer what can be done on this board right now. Meditating is always possible.
+    const canTake = d.maya.some((v) => v >= 0) && ['b', 0, 1, 2, 3, 4, 5, 6].some((t) => !C.placeError(b, 1, t));
+    const canChannel = C.ACTIONS.some((_, a) => !C.actionError(d, s, a));
+    const hint = canTake && canChannel ? 'Prends des énergies, canalise-les, ou médite.' : canTake ? 'Prends 1 à 3 énergies d’une même colonne, ou médite.' : canChannel ? 'Canalise une action, ou médite.' : 'Médite pour récupérer tes jetons.';
+    return `${off}<p class="msg"><b class="you">À toi</b> ${hint}</p><div class="row"><button class="btn" data-act="ckMed" ${active ? '' : 'disabled'}>Méditer</button></div>`;
   }
 
   /* ---------- Overlays ---------- */

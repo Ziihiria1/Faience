@@ -11,6 +11,7 @@ Deux jeux pour deux joueurs, chacun sur son téléphone : **Faïence** (d'après
 - Le bouton ou geste **Retour** du téléphone ferme la dernière chose ouverte (fenêtre, sélection, partie, jeu) sans quitter l'application. Une partie quittée reste enregistrée.
 - La partie se joue téléphone à l'horizontale. Si la rotation automatique est bloquée, l'écran se tourne tout seul : tourne le téléphone vers la gauche.
 - La vignette de l'adversaire, avec l'icône à quatre carrés, affiche son plateau.
+- Pendant le tour adverse, **Prévenir** ouvre le partage du téléphone avec un rappel et le lien de la partie.
 - Faïence : les tuiles du centre sont regroupées par couleur, avec leur nombre.
 - Chakras : une action en pointillés explique, quand on la touche, ce qu'elle fait et pourquoi elle est indisponible. Le menu propose des signes sur les énergies pour mieux distinguer les couleurs.
 - La partie reste dans le salon : on peut fermer la page et reprendre plus tard depuis « Parties en cours ». En fin de partie, **Revanche** relance dans le même salon et le compteur de victoires continue.

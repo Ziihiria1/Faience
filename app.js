@@ -88,7 +88,7 @@ const ui = {
   sel: null, staged: null, plan: null, planKey: null, pending: false, zoom: null, ov: null, confirmAbandon: false,
   newMode: 'color', newStart: 'rand', ...LS.get('faience:prefs', {}), rematchMode: null, joinCode: '', pname: '', pk: null,
   profileScreen: false, confirmDel: null, roomInfo: {}, seqKey: null, myTurnPrev: false, gameSel: null,
-  err: null, undo: null, fold: {},
+  err: null, undo: null, fold: {}, confirmClose: false,
 };
 
 const players = () => {
@@ -250,7 +250,7 @@ function profileHTML() {
   }).join('');
   const emb = [0, 1, 2, 3, 4].map((k) => `<button data-act="setPk" data-v="${k}" aria-pressed="${ui.pk === k}" aria-label="${Art.CAST[k].name}, emblème ${Art.CAST[k].col}">${head(k)}</button>`).join('');
   return `${barHTML(list.length ? 'Qui joue ?' : 'Crée ton profil', { back: me() ? 'Retour' : '', h1: true })}
-  ${!list.length && ui.joinCode ? `<p class="invite">Invitation au salon <b class="mono">${esc(ui.joinCode)}</b>. La partie s’ouvre dès que ton profil est créé.</p>` : ''}
+  ${!list.length && ui.joinCode ? `<p class="invite">Invitation au salon <b class="mono">${esc(ui.joinCode)}</b>. La partie s’ouvre dès que ton profil est créé. Tu en as déjà un ? Ouvre plutôt l’application où tu l’as créé.</p>` : ''}
   ${list.length ? `<section class="card"><h2>Profils</h2><div class="plist">${rows}</div></section>` : ''}
   <section class="poster t${ui.pk}"><div class="po-t"><h2 class="cast">${Art.CAST[ui.pk].name}</h2><p>${Art.CAST[ui.pk].line}</p></div>${Art.mascot(ui.pk, 'wave')}</section>
   <section class="card"><h2>${list.length ? 'Nouveau profil' : 'Ton nom et ton personnage'}</h2>
@@ -379,7 +379,7 @@ function chakraHowHTML() {
 }
 
 function waitingHTML() {
-  const url = location.origin + location.pathname + '#' + roomCode;
+  const url = roomURL();
   const label = isCk() ? GAMES.chakra.name : `${GAMES.azul.name} · ${modeName(game.mode)}`;
   return `${barHTML(label, { back: 'Retour, le salon reste ouvert' })}
   <section class="poster duo t${me().k}"><div class="po-t"><h1 tabindex="-1">En attente de ton adversaire</h1></div><div class="po-duo">${Art.mascot(me().k, 'wave')}${Art.ghost().replace('class="art ', 'class="art low ')}</div></section>
@@ -388,7 +388,9 @@ function waitingHTML() {
     <p class="small muted selall">${esc(url)}</p></section>
   <section class="card"><p>Le plus simple : envoie le lien. Il ouvre directement cette partie. Sinon, donne le code, à taper dans <b>Rejoindre une partie</b>.</p>
     <p class="small muted">La partie démarre toute seule dès que l’autre a rejoint. Tu peux quitter cette page : tu la retrouveras dans « Parties en cours ».</p>
-    <button class="btn danger" data-act="cancelRoom">Fermer le salon</button></section>`;
+    ${ui.confirmClose
+      ? `<div class="prow confirm"><span><b>Fermer le salon ?</b> Le code et le lien envoyés ne marcheront plus.</span><div class="row"><button class="btn" data-act="closeNo">Garder</button><button class="btn danger solid" data-act="cancelRoom">Fermer</button></div></div>`
+      : '<button class="btn danger" data-act="closeAsk">Fermer le salon</button>'}</section>`;
 }
 
 function resultHTML() {
@@ -531,11 +533,21 @@ function lastStripHTML(d, my) {
   return L.seat === my ? `<div class="last idle">${txt}</div>` : `<button class="last" data-act="opp">${txt}</button>`;
 }
 
+// While it is the other player's turn: send them a reminder through the phone's share sheet. Both games use it.
+const nudgeHTML = (x) => `<div class="row"><button class="btn nudge" data-act="nudge">Prévenir ${esc(nm(x))}</button></div>`;
+const roomURL = () => location.origin + location.pathname + '#' + roomCode;
+async function shareLink(text, copyText, copied) {
+  if (navigator.share) {
+    try { await navigator.share({ title: BASE_TITLE, text, url: roomURL() }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  copy(copyText, copied);
+}
+
 function actionHTML(d, s) {
   const opp = nm(1 - s);
   const offline = conn ? '' : '<p class="msg warn">Hors ligne : reconnexion en cours…</p>';
   if (d.status === 'play') {
-    if (d.turn !== s) return `${offline}<p class="msg muted">Au tour de ${esc(opp)}.</p>`;
+    if (d.turn !== s) return `${offline}<p class="msg muted">Au tour de ${esc(opp)}.</p>${nudgeHTML(1 - s)}`;
     if (!ui.sel) return `${offline}<p class="msg"><b class="you">À toi</b> Touche une fabrique ou une couleur du centre.</p>`;
     const n = Engine.countIn(d, ui.sel.src, ui.sel.color);
     if (!ui.staged) return `${offline}<p class="msg">${tiles(n, ui.sel.color)} : touche une ligne ou le plancher.</p><div class="row"><button class="btn" data-act="cancel">Annuler</button></div>`;
@@ -546,7 +558,7 @@ function actionHTML(d, s) {
     return `${offline}<p class="msg">${tiles(n, ui.staged.color)} → ${dest}</p><div class="row"><button class="btn" data-act="cancel">Annuler</button><button class="btn primary" data-act="confirm" ${ui.pending ? 'disabled' : ''}>${ui.pending ? 'Envoi…' : 'Valider'}</button></div>`;
   }
   if (d.status === 'decorate') {
-    if (d.deco && d.deco[s]) return `${offline}<p class="msg muted">Mur envoyé. ${esc(cap(opp))} place encore ses tuiles.</p>`;
+    if (d.deco && d.deco[s]) return `${offline}<p class="msg muted">Mur envoyé. ${esc(cap(opp))} place encore ses tuiles.</p>${nudgeHTML(1 - s)}`;
     const st = decoState(d, s);
     if (st.cand) return `${offline}<p class="msg">Ligne ${st.cand.r + 1} : touche une case encadrée du mur.</p><div class="row"><button class="btn" data-act="decoReset">Recommencer</button></div>`;
     return `${offline}<p class="msg">Placement terminé.</p><div class="row"><button class="btn" data-act="decoReset">Recommencer</button><button class="btn primary" data-act="decoSubmit" ${ui.pending ? 'disabled' : ''}>${ui.pending ? 'Envoi…' : 'Valider le mur'}</button></div>`;
@@ -727,6 +739,7 @@ function navStack() {
   if (backend && ui.profileScreen && me()) st.push('profile');
   if (roomCode) {
     st.push('room');
+    if (ui.confirmClose && screen() === 'waiting') st.push('confirm');
     if (screen() === 'game') {
       const ck = isCk();
       if (ck ? ChakraUI.busy() : ui.sel) st.push('sel');
@@ -742,6 +755,7 @@ function stepBack() {
   if (top === 'rules') ui.ov = 'menu';
   else if (top === 'ov') { if (ui.ov === 'summary') summarySeen(); ui.ov = null; ui.zoom = null; ui.confirmAbandon = false; ChakraUI.closeOverlays(); }
   else if (top === 'sel') { ui.sel = null; ui.staged = null; ChakraUI.cancel(); }
+  else if (top === 'confirm') ui.confirmClose = false;
   else if (top === 'room') closeRoom();
   else if (top === 'profile') { ui.profileScreen = false; ui.confirmDel = null; }
   else if (top === 'lobby') ui.gameSel = null;
@@ -807,7 +821,7 @@ function closeRoom() {
   unwatch = null; roomCode = null; room = undefined; game = null;
   ChakraUI.closeOverlays(); ChakraUI.reset();
   resetSel();
-  ui.ov = null; ui.zoom = null; ui.rematchMode = null; ui.confirmAbandon = false; ui.myTurnPrev = false;
+  ui.ov = null; ui.zoom = null; ui.rematchMode = null; ui.confirmAbandon = false; ui.confirmClose = false; ui.myTurnPrev = false;
   document.title = BASE_TITLE;
 }
 function goHome() { closeRoom(); render(); refreshRooms(); }
@@ -939,7 +953,7 @@ async function joinRoom(raw) {
       if (!cur) return cur;
       const P = Array.isArray(cur.players) ? cur.players : [cur.players && cur.players[0], cur.players && cur.players[1]];
       if ((P[0] && P[0].id === p.id) || (P[1] && P[1].id === p.id)) return undefined;
-      if (P[1]) { err = 'Ce salon est déjà complet.'; return undefined; }
+      if (P[1]) { err = 'Ce salon a déjà ses deux joueurs. Si c’est ta partie, ouvre-la depuis l’application où tu as créé ton profil.'; return undefined; }
       cur.players = [P[0], { id: p.id, name: p.name, k: p.k }];
       cur.updatedAt = Date.now();
       return cur;
@@ -1027,15 +1041,19 @@ const act = {
     toast(`Salon ${code} retiré de la liste.`, { label: 'Annuler', run: () => { LS.set(roomsKey(), before); ui.roomInfo[code] = info; render(); } });
   },
   home() { goHome(); },
-  async share() {
-    const url = location.origin + location.pathname + '#' + roomCode;
-    const text = `Rejoins ma partie de ${GAMES[roomType(room, game)].name} : code ${roomCode}`;
-    if (navigator.share) {
-      try { await navigator.share({ title: BASE_TITLE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
-    }
-    copy(url, 'Lien copié.');
-  },
+  share() { return shareLink(`Rejoins ma partie de ${GAMES[roomType(room, game)].name} : code ${roomCode}`, roomURL(), 'Lien copié.'); },
   copyCode() { copy(roomCode, 'Code copié.'); },
+  closeAsk() {
+    ui.confirmClose = true;
+    render();
+    const b = document.querySelector('[data-act=closeNo]');
+    if (b) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: 'nearest' }); }
+  },
+  closeNo() { ui.confirmClose = false; render(); },
+  nudge() {
+    const text = `${me().name} : à toi de jouer à ${GAMES[roomType(room, game)].name} (salon ${roomCode}).`;
+    return shareLink(text, `${text} ${roomURL()}`, 'Rappel copié. Colle-le à ton adversaire.');
+  },
   async cancelRoom() {
     const code = roomCode;
     let res;
@@ -1128,7 +1146,7 @@ document.addEventListener('input', (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && ['ov', 'rules', 'sel'].includes(navStack().pop())) { stepBack(); render(); }
+  if (e.key === 'Escape' && ['ov', 'rules', 'sel', 'confirm'].includes(navStack().pop())) { stepBack(); render(); }
   if (e.key === 'Enter' && e.target && e.target.id === 'pname') { e.preventDefault(); act.createProfile(); }
   if (e.key === 'Enter' && e.target && e.target.id === 'jcode') { e.preventDefault(); act.join(); }
 });
