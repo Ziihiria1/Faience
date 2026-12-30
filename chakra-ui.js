@@ -83,7 +83,7 @@ const ChakraUI = (() => {
         <span class="ring c${i} ${harm ? 'harm' : ''}" title="${SANSKRIT[i]} · ${MEANING[i]}">${slots(b.chakras[i], 3, i)}</span>${med}`, `ch c${i} ${o.just === i ? 'just' : ''}`, `le chakra ${NAMES[i]}`);
     }
     const tn = b.terre;
-    h += `<div class="ckrow terre"><span class="rlabel">Terre</span><span class="terre-g" role="img" aria-label="${tn} énergie${tn > 1 ? 's' : ''} apaisée${tn > 1 ? 's' : ''}">${gem(7, 'sm')}<b class="num">× ${tn}</b></span></div>`;
+    h += `<div class="ckrow terre"><span class="rlabel">Terre</span><span class="terre-g" role="img" aria-label="${tn} énergie${tn > 1 ? 's' : ''} apaisée${tn > 1 ? 's' : ''}">${gem(7, 'sm calm')}<b class="num">× ${tn}</b></span></div>`;
     return `<div class="ckboard">${h}</div>`;
   }
 
@@ -222,7 +222,7 @@ const ChakraUI = (() => {
   function howHTML() {
     return `<div class="how"><ol>
       <li><b>Recevoir :</b> touche 1 à 3 énergies de couleurs différentes dans un même courant du Maya (une noire du courant est obligatoire), puis les bulles ou un chakra.</li>
-      <li><b>Canaliser :</b> touche une action, puis les énergies à déplacer. ↓2 veut dire « descendre de deux chakras ». Les chakras harmonisés sont sautés. Une action grisée t’explique pourquoi quand tu la touches.</li>
+      <li><b>Canaliser :</b> touche une action, puis les énergies à déplacer. ↓2 veut dire « descendre de deux chakras ». Les chakras harmonisés sont sautés. Une action en pointillés t’explique pourquoi quand tu la touches.</li>
       <li><b>Méditer :</b> tu récupères tes jetons des actions et découvres une valeur de plénitude.</li>
     </ol><p class="muted small">Les ronds « ? » en haut du lotus sont les valeurs de plénitude des sept chakras. Un chakra est harmonisé avec 3 énergies de sa couleur. Les énergies noires apaisées descendent dans la Terre : 1 point chacune. La partie s’arrête quand quelqu’un harmonise 5 chakras, en finissant le tour.</p></div>`;
   }
@@ -275,7 +275,7 @@ const ChakraUI = (() => {
     const t = room.tally || {};
     let card, head_;
     if (d.result && d.result.abandoned) {
-      head_ = heroHTML('Partie abandonnée');
+      head_ = endPosterHTML('Partie abandonnée', '', s, null, d.result.by);
       card = `<section class="card"><p>${d.result.by === s ? 'Tu as abandonné' : esc(cap(nm(d.result.by))) + ' a abandonné'} la partie.</p></section>`;
     } else {
       const r = d.result, D = r.detail;
@@ -283,7 +283,7 @@ const ChakraUI = (() => {
       const karma = [0, 1, 2, 3, 4, 5, 6].map((c) => `<span class="kt c${c}">${d.karma[c]}</span>`).join('');
       const row = (label, f) => `<tr><td>${label}</td><td>${f(s)}</td><td>${f(o)}</td></tr>`;
       const harm = (x) => `<span class="hgems">${D[x].harm.map((i) => gem(i, 'xs')).join('')}</span> ${D[x].chakraPts}`;
-      head_ = heroHTML(esc(head), `<p class="score-line num">${r.final[s]} à ${r.final[o]}</p>`);
+      head_ = endPosterHTML(esc(head), scoreLine(r, s), s, r.winner);
       card = `<section class="card"><h2>Détail du score</h2><span class="lbl">Valeur de chaque chakra</span><div class="karma big">${karma}</div>
       <table class="sum"><thead><tr><th></th><th>${esc(nm(s))}</th><th>${esc(nm(o))}</th></tr></thead><tbody>
       ${row('Chakras harmonisés', harm)}

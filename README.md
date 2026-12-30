@@ -4,7 +4,7 @@ Deux jeux pour deux joueurs, chacun sur son téléphone : **Faïence** (d'après
 
 ## Fonctionnement
 
-- Chaque téléphone a son profil (nom + emblème), enregistré sur le téléphone.
+- Chaque téléphone a son profil (nom + personnage), enregistré sur le téléphone.
 - **Nouvelle partie** crée un salon avec un code à 5 caractères (sans I, O, 0 ni 1).
 - **Rejoindre une partie** : l'autre joueur tape ce code, ou ouvre le lien partagé. La partie démarre aussitôt.
 - Les parties en cours sont en tête de l'accueil, avec « À toi de jouer » en premier. Un code collé avec tout le message d'invitation est reconnu.
@@ -12,8 +12,20 @@ Deux jeux pour deux joueurs, chacun sur son téléphone : **Faïence** (d'après
 - La partie se joue téléphone à l'horizontale. Si la rotation automatique est bloquée, l'écran se tourne tout seul : tourne le téléphone vers la gauche.
 - La vignette de l'adversaire, avec l'icône à quatre carrés, affiche son plateau.
 - Faïence : les tuiles du centre sont regroupées par couleur, avec leur nombre.
-- Chakras : une action grisée explique, quand on la touche, ce qu'elle fait et pourquoi elle est indisponible. Le menu propose des signes sur les énergies pour mieux distinguer les couleurs.
+- Chakras : une action en pointillés explique, quand on la touche, ce qu'elle fait et pourquoi elle est indisponible. Le menu propose des signes sur les énergies pour mieux distinguer les couleurs.
 - La partie reste dans le salon : on peut fermer la page et reprendre plus tard depuis « Parties en cours ». En fin de partie, **Revanche** relance dans le même salon et le compteur de victoires continue.
+
+## Direction artistique
+
+Des cartes à collectionner : aplats de couleur vive, personnages au trait noir épais, gribouillis d'une seule couleur, titres très gras. Deux règles :
+
+1. **Aplat = fond. Contour noir épais = pièce, personnage ou commande.** Un élément qui ne se touche pas n'a pas de contour.
+2. **Citron vert = maintenant** : à qui de jouer, ce qui est choisi, le bouton qui valide.
+
+- Chaque couleur de tuile est un personnage, qui sert aussi d'emblème de profil : Cyklo (bleu), Piou (orange), Croc (rouge), Minuit (noir), Dodo (cyan). Son visage aide aussi à distinguer les couleurs.
+- Bleu pour Faïence, prune pour Chakras. Le thème sombre assombrit les fonds et garde les pièces.
+- Tous les dessins sont originaux et se trouvent dans `art.js`. Police : Archivo.
+- Après une modification, augmente le numéro `?v=` des fichiers dans `index.html` : les téléphones chargent alors la nouvelle version ensemble.
 
 ## Chakras : choix d'interprétation
 
@@ -62,6 +74,7 @@ Ouvre `index.html?local` (ou le bouton « Tester sur cet appareil ») dans deux 
 | --- | --- |
 | `index.html` | Page unique |
 | `style.css` | Mise en forme (portrait pour les menus, paysage pour la partie) |
+| `art.js` | Dessins : tuiles, énergies, personnages, gribouillis |
 | `engine.js` | Règles de Faïence (pur, sans réseau) |
 | `chakra-engine.js` | Règles de Chakras (pur, sans réseau) |
 | `chakra-ui.js` | Écran de partie de Chakras |

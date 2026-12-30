@@ -1,4 +1,4 @@
-/* Jeux à deux — app shell. Depends on engine.js (Engine), chakra-engine.js + chakra-ui.js (ChakraUI) and backend.js (Backends). */
+/* Jeux à deux — app shell. Depends on art.js (Art), engine.js (Engine), chakra-engine.js + chakra-ui.js (ChakraUI) and backend.js (Backends). */
 const $ = (id) => document.getElementById(id);
 const CFG = window.FAIENCE_CONFIG || {};
 const BASE_TITLE = 'Jeux à deux';
@@ -200,7 +200,7 @@ function howHTML() {
     <li>Touche une ligne de ton plateau, ou le plancher. Les tuiles apparaissent en pointillés.</li>
     <li><b>Valider</b> envoie le coup. <b>Annuler</b> remet tout en place.</li>
   </ol>
-  <p class="muted small">Les nombres verts sur les lignes complètes donnent les points que tu marquerais si la manche s’arrêtait maintenant. Touche le nom de ton adversaire, en haut, pour voir son plateau.</p></div>`;
+  <p class="muted small">Les pastilles blanches sur les lignes complètes donnent les points que tu marquerais si la manche s’arrêtait maintenant. Touche le nom de ton adversaire, en haut, pour voir son plateau.</p></div>`;
 }
 
 /* ---------- Portrait screens ---------- */
@@ -211,6 +211,17 @@ function barHTML(label, { back = '', chip = false, h1 = false } = {}) {
   return `<header class="bar">${back ? `<button class="iconbtn" data-act="back" aria-label="${back}">${ICON.back}</button>` : ''}<${T} class="bar-t">${label}</${h1 ? 'h1' : 'span'}>${chip && p ? `<button class="mechip" data-act="profile" aria-label="Profil ${esc(p.name)} : changer">${tile(p.k)}<span>${esc(p.name)}</span></button>` : ''}</header>`;
 }
 const heroHTML = (title, sub = '') => `<div class="hero"><h1 tabindex="-1">${title}</h1>${sub}</div>`;
+// The winner's points first, so the line reads as a sentence under « X gagne ».
+const scoreLine = (r, s) => { const a = r.winner === -1 ? s : r.winner; return `<p class="score-line num">${r.final[a]} à ${r.final[1 - a]}</p>`; };
+// A coloured card with a character. tint: t0…t4 (one per emblem), tf (Faïence), tc (Chakras).
+const posterHTML = (tint, title, sub, art, cls = '') => `<section class="poster ${tint}"><div class="po-t"><h1 tabindex="-1" class="${cls}">${title}</h1>${sub}</div>${art}</section>`;
+// End of a game: both characters, the winner jumping. w: seat of the winner, -1 for a tie, null when abandoned by seat q.
+function endPosterHTML(title, sub, s, w, q) {
+  const P = players(), k = (x) => (P[x] ? P[x].k : 0);
+  const pose = (x) => (w == null ? (x === q ? 'sad' : 'stand') : w === -1 ? 'wave' : x === w ? 'win' : 'sad');
+  const front = w === 0 || w === 1 ? w : s;
+  return `<section class="poster duo t${k(front)}"><div class="po-t"><h1 tabindex="-1">${title}</h1>${sub}</div><div class="po-duo">${[s, 1 - s].map((x) => Art[x === front ? 'mascot' : 'plain'](k(x), pose(x))).join('')}</div></section>`;
+}
 const foldHTML = (id, title, body) => `<details class="card fold" data-fold="${id}" ${ui.fold[id] ? 'open' : ''}><summary><h2>${title}</h2>${ICON.next}</summary>${body}</details>`;
 function setupHTML() {
   let why;
@@ -236,13 +247,14 @@ function profileHTML() {
     const cur = p.id === meId;
     return `<div class="prow"><button class="pbtn" data-act="useProfile" data-v="${p.id}" aria-pressed="${cur}">${tile(p.k)}<span class="pn">${esc(p.name)}</span>${cur ? '<span class="chip">Actif</span>' : ''}</button><button class="pdel" data-act="delAsk" data-v="${p.id}" aria-label="Supprimer ${esc(p.name)}">${ICON.close}</button></div>`;
   }).join('');
-  const emb = [0, 1, 2, 3, 4].map((k) => `<button data-act="setPk" data-v="${k}" aria-pressed="${ui.pk === k}" aria-label="Emblème ${ADJ[k][0]}">${tile(k)}</button>`).join('');
-  return `${barHTML(BASE_TITLE, { back: me() ? 'Retour' : '' })}${heroHTML(list.length ? 'Qui joue sur ce téléphone ?' : 'Crée ton profil')}
+  const emb = [0, 1, 2, 3, 4].map((k) => `<button data-act="setPk" data-v="${k}" aria-pressed="${ui.pk === k}" aria-label="${Art.CAST[k].name}, emblème ${Art.CAST[k].col}">${tile(k)}</button>`).join('');
+  return `${barHTML(list.length ? 'Qui joue ?' : 'Crée ton profil', { back: me() ? 'Retour' : '', h1: true })}
   ${!list.length && ui.joinCode ? `<p class="invite">Invitation au salon <b class="mono">${esc(ui.joinCode)}</b>. La partie s’ouvre dès que ton profil est créé.</p>` : ''}
   ${list.length ? `<section class="card"><h2>Profils</h2><div class="plist">${rows}</div></section>` : ''}
-  <section class="card"><h2>${list.length ? 'Nouveau profil' : 'Ton nom et ton emblème'}</h2>
+  <section class="poster t${ui.pk}"><div class="po-t"><h2 class="cast">${Art.CAST[ui.pk].name}</h2><p>${Art.CAST[ui.pk].line}</p></div>${Art.mascot(ui.pk, 'wave')}</section>
+  <section class="card"><h2>${list.length ? 'Nouveau profil' : 'Ton nom et ton personnage'}</h2>
     <div class="field"><label class="lbl" for="pname">Nom</label><input class="input" id="pname" maxlength="18" autocomplete="off" enterkeyhint="done" placeholder="Ex. Camille" value="${esc(ui.pname)}" ${errAttr('pname')}>${errHTML('pname')}</div>
-    <div class="field"><span class="lbl">Emblème</span><div class="emb">${emb}</div></div>
+    <div class="field"><span class="lbl">Personnage</span><div class="emb">${emb}</div></div>
     <button class="btn primary" data-act="createProfile">Créer le profil</button>
     <p class="small muted">Le profil reste sur ce téléphone. Ton adversaire crée le sien sur son téléphone.</p>
   </section>`;
@@ -263,7 +275,7 @@ function roomsListHTML(type, done) {
       waiting: 'Personne n’a encore rejoint', mine: 'À toi de jouer', theirs: 'À son tour de jouer', over: 'Terminée : score et revanche', full: 'Salon complet', err: 'État inconnu : pas de connexion',
     }[r.status] || 'Chargement…';
     const g = r.type && !type ? `${GAMES[r.type].name} · ` : '';
-    return `<div class="gamerow ${r.status === 'mine' ? 'mine' : ''}"><button class="go" data-act="resume" data-v="${r.code}"><span class="mini-art ${r.type === 'chakra' ? 'ck' : 'az'}">${r.type === 'chakra' ? '<span class="gem g0"></span><span class="gem g4"></span>' : tile(0) + tile(1)}</span><span class="gr-t"><b>${opp}</b><span>${g}${st}</span></span>${ICON.next}</button><button class="pdel" data-act="forget" data-v="${r.code}" aria-label="Retirer de la liste : ${r.opp ? 'contre ' + esc(r.opp) : 'salon ' + r.code}">${ICON.close}</button></div>`;
+    return `<div class="gamerow ${r.status === 'mine' ? 'mine' : ''}"><button class="go" data-act="resume" data-v="${r.code}"><span class="mini-art ${r.type === 'chakra' ? 'ck' : 'az'}">${r.type === 'chakra' ? '<span class="gem g0"></span>' : tile(1)}</span><span class="gr-t"><b>${opp}</b><span>${g}${st}</span></span>${ICON.next}</button><button class="pdel" data-act="forget" data-v="${r.code}" aria-label="Retirer de la liste : ${r.opp ? 'contre ' + esc(r.opp) : 'salon ' + r.code}">${ICON.close}</button></div>`;
   }).join('');
   return `<section class="rooms"><h2>${done ? 'Parties terminées' : 'Parties en cours'}</h2>${rows}</section>`;
 }
@@ -323,26 +335,26 @@ function statusLine() {
 }
 
 function chooserHTML() {
-  const ckArt = [0, 3, 4, 6, 2, 5].map((c) => `<span class="gem g${c}"></span>`).join('');
-  const azArt = [0, 1, 2, 4].map((k) => tile(k)).join('');
+  const card = (v, tint, id, line) => `<button class="gamecard ${tint}" data-act="pickGame" data-v="${v}"><span class="gtxt"><b>${GAMES[v].name}</b><span>${line}</span></span>${Art[id]()}<span class="gfoot"><span>D’après ${GAMES[v].from}</span>${Art.mark(id)}</span></button>`;
   return `${barHTML(BASE_TITLE, { chip: true })}
   ${statusLine()}
   ${roomsListHTML(null)}
   ${heroHTML('À quoi jouez-vous ?')}
   <div class="gamecards">
-    <button class="gamecard az" data-act="pickGame" data-v="azul"><span class="gart az" aria-hidden="true">${azArt}</span><span class="gtxt"><b>${GAMES.azul.name}</b><span>Fabriques, tuiles et mur de palais. D’après ${GAMES.azul.from}.</span></span></button>
-    <button class="gamecard ck" data-act="pickGame" data-v="chakra"><span class="gart ck" aria-hidden="true">${ckArt}</span><span class="gtxt"><b>${GAMES.chakra.name}</b><span>Énergies, méditation et chakras harmonisés. D’après ${GAMES.chakra.from}.</span></span></button>
+    ${card('azul', 'tf', 'faience', 'Fabriques, tuiles et mur de palais')}
+    ${card('chakra', 'tc', 'chakras', 'Énergies, méditation et harmonie')}
   </div>
   ${joinCard('Le code ouvre le bon jeu automatiquement.')}`;
 }
-const joinCard = (help) => `<section class="card"><h2>Rejoindre une partie</h2><div class="field"><label class="lbl" for="jcode">Code ou lien reçu</label>
-    <div class="joinrow"><input class="input mono code-in" id="jcode" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="ABCDE" value="${esc(ui.joinCode)}" ${errAttr('jcode')}><button class="btn" data-act="join" ${ui.pending ? 'disabled' : ''}>Rejoindre</button></div>${errHTML('jcode') || (help ? `<p class="small muted">${help}</p>` : '')}</div></section>`;
+const joinCard = (help) => `<section class="join tj">${Art.mark('ticket')}<h2>Rejoindre une partie</h2><div class="field"><label class="lbl" for="jcode">Code ou lien reçu</label>
+    <div class="joinrow"><input class="input mono code-in" id="jcode" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="ABCDE" value="${esc(ui.joinCode)}" ${errAttr('jcode')}><button class="btn" data-act="join" ${ui.pending ? 'disabled' : ''}>Rejoindre</button></div>${errHTML('jcode') || (help ? `<p class="small">${help}</p>` : '')}</div></section>`;
 
 function lobbyHTML() {
   const ckGame = ui.gameSel === 'chakra';
   const opts = ckGame ? '' : `<div class="field"><span class="lbl">Mur</span>${seg('newMode', 'Mur', [['color', 'Coloré'], ['gray', 'Gris']])}
       <p class="small muted">${ui.newMode === 'gray' ? 'Tu choisis la case de chaque tuile. Une couleur au plus par ligne et par colonne.' : 'Chaque couleur a sa case imprimée sur le mur.'}</p></div>`;
-  return `${barHTML(GAMES[ui.gameSel].name, { back: 'Changer de jeu', chip: true, h1: true })}
+  return `${barHTML('', { back: 'Changer de jeu', chip: true })}
+  ${posterHTML(ckGame ? 'tc' : 'tf', GAMES[ui.gameSel].name, `<p>${ckGame ? 'Harmonise cinq chakras avant l’autre' : 'Pose tes carreaux, évite la casse'}</p>`, Art[ckGame ? 'chakras' : 'faience'](), 'name')}
   ${statusLine()}
   ${roomsListHTML(ui.gameSel)}
   <section class="card"><h2>Nouvelle partie</h2>
@@ -368,8 +380,9 @@ function chakraHowHTML() {
 function waitingHTML() {
   const url = location.origin + location.pathname + '#' + roomCode;
   const label = isCk() ? GAMES.chakra.name : `${GAMES.azul.name} · ${modeName(game.mode)}`;
-  return `${barHTML(label, { back: 'Retour, le salon reste ouvert' })}${heroHTML('En attente de ton adversaire')}
-  <section class="card center-card"><span class="lbl">Code du salon</span><div class="bigcode mono" aria-label="Code ${roomCode.split('').join(' ')}">${roomCode}</div>
+  return `${barHTML(label, { back: 'Retour, le salon reste ouvert' })}
+  <section class="poster duo t${me().k}"><div class="po-t"><h1 tabindex="-1">En attente de ton adversaire</h1></div><div class="po-duo">${Art.mascot(me().k, 'wave')}${Art.ghost().replace('class="art ', 'class="art low ')}</div></section>
+  <section class="card center-card"><span class="lbl">Code du salon</span><div class="bigcode" role="img" aria-label="Code ${roomCode.split('').join(' ')}">${[...roomCode].map((c) => `<span class="cc">${c}</span>`).join('')}</div>
     <div class="row"><button class="btn primary" data-act="share">Partager le lien</button><button class="btn" data-act="copyCode">Copier le code</button></div>
     <p class="small muted selall">${esc(url)}</p></section>
   <section class="card"><p>Le plus simple : envoie le lien. Il ouvre directement cette partie. Sinon, donne le code, à taper dans <b>Rejoindre une partie</b>.</p>
@@ -385,15 +398,15 @@ function resultHTML() {
   const t = room.tally || {};
   let card, head_;
   if (d.result && d.result.abandoned) {
-    head_ = heroHTML('Partie abandonnée');
+    head_ = endPosterHTML('Partie abandonnée', '', s, null, d.result.by);
     card = `<section class="card"><p>${d.result.by === s ? 'Tu as abandonné' : esc(cap(nm(d.result.by))) + ' a abandonné'} la partie en manche ${d.round}.</p></section>`;
   } else {
     const r = d.result;
     const head = r.winner === -1 ? 'Égalité parfaite' : r.winner === s ? 'Tu as gagné' : `${cap(nm(r.winner))} gagne`;
-    const tie = r.tieBreak && r.winner !== -1 ? '<p class="small muted">Égalité de points, départagée au nombre de lignes complètes.</p>' : '';
+    const tie = r.tieBreak && r.winner !== -1 ? '<p class="small">Égalité de points, départagée au nombre de lignes complètes.</p>' : '';
     const B = r.bonus;
     const row = (label, f) => `<tr><td>${label}</td><td>${f(s)}</td><td>${f(o)}</td></tr>`;
-    head_ = heroHTML(esc(head), `<p class="score-line num">${r.final[s]} à ${r.final[o]}</p>${tie}`);
+    head_ = endPosterHTML(esc(head), scoreLine(r, s) + tie, s, r.winner);
     card = `<section class="card"><h2>Détail du score</h2><div class="walls2"><div>${wallOnly(d.boards[s], d.mode)}<span class="small">${esc(nm(s))}</span></div><div>${wallOnly(d.boards[o], d.mode)}<span class="small">${esc(nm(o))}</span></div></div>
     <table class="sum"><thead><tr><th></th><th>${esc(nm(s))}</th><th>${esc(nm(o))}</th></tr></thead><tbody>
     ${row('Points en jeu', (x) => B[x].before)}
@@ -688,6 +701,9 @@ function render() {
     }
   }
   ui.lastScreen = sc;
+  // The phone's status bar takes the colour of what is under it.
+  const bar = getComputedStyle(inGame ? stage : document.body).backgroundColor;
+  document.querySelectorAll('meta[name=theme-color]').forEach((m) => { if (m.content !== bar) m.content = bar; });
   syncHistory();
 }
 
